@@ -25,6 +25,7 @@
 | First | Sections 1, 2, and 3.1 to 3.3 | 6.1 and 6.2: your first file |
 | Second | 3.4 and 3.5 | 6.3 to 6.6: a web server in a container |
 | Third | 6.7, and Sections 4, 5 and 7 to 9 | The exercises |
+| Later | 3.6 and 3.7 (the cloud, read along) | Nothing to type |
 
 **New words in this lesson**
 
@@ -43,6 +44,11 @@
 | Plan | A preview of what Terraform wants to create, change or delete |
 | State | Terraform's notebook: a file that records what it created |
 | Idempotent | Safe to run again: the second run changes nothing if nothing needs changing |
+| Region, availability zone | An area of the world with data centres; one separate data centre inside it |
+| Auto scaling group | A cloud service that keeps the right number of equal servers alive |
+| Load balancer | One address in front of many servers. It spreads the requests |
+| Health check | A regular question: "Are you well?" |
+| Managed service | Something the cloud company runs for you, such as a database |
 
 ---
 
@@ -82,6 +88,10 @@ The opposite style is **imperative** (also called **procedural**): you list each
 | Imperative | The steps | "Go straight, turn left, stop at the red door" |
 | Declarative | The result | "Take me to 12 Garden Street" |
 
+Why does the difference matter? Imagine a script that says "start 10 servers". Next week you need 15. You change the number and run the script again. Now you have 25, because the script only knows the *step*. A declarative tool reads "there should be 15", sees 10, and adds 5.
+
+This also makes the files easier to trust. With scripts, you must know which ones ran, and in which order, to know what exists now. With declarative files, the newest version of the file *is* the answer.
+
 ### The big picture
 
 ```text
@@ -120,16 +130,21 @@ AFTER (infrastructure as code)
 
 1. **You can repeat it.** The same file gives the same result for the test environment and the production environment. ("Production" is the one real customers use.)
 2. **You can read it.** The files show what exists. A new colleague can read them on day one.
-3. **You can see history.** The files live in git (Lesson 0021). Git shows who changed what, when and why.
+3. **You can see history.** The files live in git (Lesson 0021). Git shows who changed what, when and why. When something breaks, the first question is "what changed?", and git answers it. Often you can go back to the last good version.
 4. **You can review it.** A colleague can read a change *before* it happens.
 5. **You can preview it.** `terraform plan` shows what will happen. A web console rarely does that.
 6. **You can rebuild it.** If something is deleted by accident, the recipe still exists.
+7. **You can reuse it.** A tested piece can become a building block for the next project. Lesson 0026 calls such a block a module.
+8. **You do not wait for one person.** In many teams, only one administrator knows how to change the servers. Everybody waits for them. When the steps are code, a developer can start the change alone. This is called **self-service**.
+9. **You survive a holiday.** Ask: "How many people could leave before nobody can run this any more?" That number is the **bus factor**. If the answer is 1, you have a problem. Written files raise the number.
+10. **You are happier.** Doing the same clicks by hand is boring. Nobody notices when you do it well, and everybody notices the one mistake. Let the computer do the repeating.
 
 ### When should you not use it?
 
 Being honest about limits helps you choose well.
 
 - **A one-time experiment.** If you will throw it away in ten minutes, clicking is fine.
+- **A very small thing.** One hobby server, or a team of two with three things that hardly ever change, can live well with work by hand and good notes. Start with code when it begins to hurt.
 - **Installing software inside a server that already exists.** Terraform is weak at this. Ansible is better (see below).
 - **Releasing a new version of an app many times a day in Kubernetes.** Tools such as ArgoCD are better (Lesson 0014 explains this).
 
@@ -147,6 +162,20 @@ You will hear many tool names. They make more sense when you group them by the q
 
 **Provisioning** means "creating the basic things from nothing". This is Terraform's main job.
 
+A few details help you see why these groups exist. On the first read, the table is enough. You may jump to "Two ways to change a server".
+
+**Scripts.** A script gives you complete freedom. That is its strength and its weakness. Everybody writes it in their own style, and every step needs its own check: does this folder exist already, is this program running already? And most scripts only know how to *create*. Run one a second time, and it creates everything again, or stops with an error. It has no idea what already exists, so it cannot change or delete it.
+
+For one small job a script is perfect. For fifty servers, a pile of scripts becomes a knot that nobody dares to touch.
+
+**Configuration management** tools fix three of these problems. Every project has the same layout, so you find your way. Most of their steps already check first, so you can run them again safely. And they work on many servers over the network, all at once or a few at a time.
+
+They have limits too. The server must exist already, and the tool must be able to get in. For Puppet and Chef, somebody first installs a small helper program on each server. For Ansible, somebody first sets up the SSH login. So you need a little setup before the setup tool can start. They are also weak at *removing* things. If you delete a task from the file, the program that it installed stays on the server.
+
+**Image building** tools do the work earlier. You install everything once, into an **image**, and then start as many equal copies as you like. Packer usually makes images for whole virtual servers. It starts a temporary server, runs your install steps on it, saves a copy of its disk as the image, and removes the server again. It does no more than that. Another tool, such as Terraform, must start servers from the image.
+
+Vagrant makes practice machines for developers. Docker makes images for single applications. One rule is common to all: *install* while you build the image, but *start* the program only when the image runs.
+
 These tools are not enemies. A typical team uses several together:
 
 1. **Terraform** creates the servers and the network.
@@ -154,14 +183,32 @@ These tools are not enemies. A typical team uses several together:
 3. **Docker** packs the app into an image.
 4. **Kubernetes** runs the image and restarts it when it crashes.
 
+Three combinations are very common. Each has a price.
+
+| Combination | Good | Price |
+| :--- | :--- | :--- |
+| Terraform + Ansible | Easy to start, nothing extra to run | Servers are changed in place and slowly become different |
+| Terraform + Packer (server images) | Every server is a fresh copy | Building and starting server images is slow |
+| Terraform + Packer + Docker + Kubernetes | Fast images, healing, scaling and rollouts are built in | Many layers to learn, run and repair |
+
+**Four words that you will hear around Ansible.** A *playbook* is a YAML file with a list of tasks, such as "install this package". The *inventory* is the list of servers, sorted into groups like `webservers`. In a cloud, where servers come and go, this list can be built from their labels.
+
+A *role* is a reusable package of tasks with a fixed folder layout. You can write your own, or take a ready one from **Ansible Galaxy**, a public library. And a playbook can update servers in small groups: a few at a time, and stop if too many fail.
+
+Ansible only repeats safely when each task does. "Install this package" is safe, because Ansible first looks whether it is there. "Run this command" may do something twice.
+
 ### Two ways to change a server
 
 There is one more idea behind these tools.
 
-- **Mutable** ("can be changed"): you log in to the server and update it. After a year of small updates, every server is a little different. This slow difference is called **configuration drift**.
+- **Mutable** ("can be changed"): you log in to the server and update it. After a year of small updates, every server is a little different. This slow difference is called **configuration drift**. A server that nobody could build again is called a **snowflake**, because no two are alike.
 - **Immutable** ("cannot be changed"): you never update a running server. You build a new one from a new image and remove the old one.
 
 You already know the immutable style. When a container needs a new version, you do not repair the old container. You start a new one from a new image. Terraform often works in this style too, and that is why you will see it **replace** things.
+
+Immutable servers have clear advantages. You know exactly which version runs where. You go back by starting the old image. And a test means something, because the thing you tested is the thing you ship. With servers that change in place, a bug may appear on only one of them, because only that one has a certain history.
+
+There is a price. For a one-line change you must build a new image and replace every server. And a server is only fresh when it starts. While it runs, files change again. Replacing servers often keeps this small.
 
 ---
 
@@ -179,13 +226,25 @@ Almost every Terraform project uses the same five blocks.
 | `variable` | What may be different each time? | "The port number" |
 | `output` | What do I want to see at the end? | "The web address" |
 
+Why have variables at all? Imagine that a port number is written in three places. You change it in two and forget the third. So give each fact **one home**, and let the other places point to it. Programmers call this rule **DRY**: "Don't Repeat Yourself".
+
 ### 3.2 Providers: the translators
 
 Terraform itself knows nothing about Docker, or files, or any cloud. It learns this from a **provider**.
 
 Think of a translator at a meeting. You speak one language (HCL). The Docker translator speaks "Docker". The AWS translator speaks "AWS". (AWS is Amazon Web Services, a large cloud company.) You always speak the same way, whoever you talk to.
 
+Terraform is one program on your computer. It needs no server of its own. It sends requests to the APIs that already exist, and it uses the login that you already have there.
+
+There are providers for much more than clouds: GitLab and GitHub, databases, DNS, monitoring dashboards, Kubernetes and Helm. One project can use several at once. For example, it can create a server at one company and a DNS name at another, and connect the two.
+
 Providers are downloaded from a **registry**, which is a public library of plug-ins. You met the same idea with container images in Lesson 0003.
+
+You can see which provider a resource belongs to: the first word of its type is the provider's name. `docker_container` belongs to `docker`, and `aws_instance` belongs to `aws`.
+
+A provider has a full address, for example `registry.terraform.io/hashicorp/aws`: the library, the publisher and the name. The first part may be left out for the public library. A company can also run its own private library. In your project you give each provider a short nickname. Normally it is the same word, such as `aws`. You need another nickname only when two providers have the same name.
+
+You write these addresses in a block called `required_providers`. Always write it, also when a small test works without it. Without the block, Terraform guesses the publisher and takes the newest version. The same library also holds the manual of each provider, with all its settings.
 
 One honest note. The *language* is the same for every provider, but the *resources* are not. A server in AWS and a server in another cloud have different settings. You cannot move from one cloud to another by changing one word.
 
@@ -245,7 +304,79 @@ This link is called an **implicit dependency** ("implicit" means it is understoo
 > - Resources with no link between them are handled at the same time. The default limit is 10 at once. You can change it with `-parallelism=N`.
 > - When destroying, Terraform walks the graph backwards. The container goes first, then the image.
 > - Sometimes a real link exists that Terraform cannot see, because no value is shared. Then you write `depends_on = [docker_network.shop]`. Use it rarely. A normal reference is clearer.
+>   You can also write it in an `output`. For example, the address of a server is only useful after the firewall rule exists.
 > - `terraform graph` prints the map in a text format called DOT. It is readable for five resources and a jungle for fifty.
+
+### 3.6 Read along: from one server to a group of servers
+
+📖 You can skip 3.6 and 3.7 on the first read. They need a cloud account to try. But most Terraform jobs are about these ideas, so read them once before you finish the lesson.
+
+**First, the account.** When you open a cloud account, you get an all-powerful user, often called **root**. Do not use it for daily work. One stolen password would give away everything. Create normal users with few rights instead.
+
+The system for users and rights is called **IAM** (Identity and Access Management). A new user can do nothing. You add rights by attaching a **policy**, a text that lists what is allowed. Clouds offer ready-made policies for common jobs. A policy that allows everything is fine only in an account that you use for learning.
+
+Programs log in with an **access key**, which is a kind of password. The secret half is shown only once. Keep it in a password manager, and never share it.
+
+**Where do things run?** A cloud has data centres in many places.
+
+- A **region** is one area of the world, for example Frankfurt.
+- An **availability zone** (AZ) is one separate data centre, or a small group of them, inside a region. It has its own power and network.
+
+If you use two or three zones, a fire in one building does not stop your shop. Note that some IDs, such as those of system images, are different in every region. Look them up with a `data` source instead of copying them.
+
+**The first server.** A virtual server starts from an image. You can also give it a short script that runs at the first start. AWS calls this script **user data**. It is used for small last steps, such as starting the app. Because it runs only at the *first* start, a changed script has no effect on an old server. The server must be replaced.
+
+The cloud also puts a **firewall** around the server. A firewall decides which network traffic may pass. In AWS it is called a **security group**. By default, nobody can come in. You open only the ports you need. The way *out* has rules, too. A load balancer that may not send anything out cannot even ask its servers if they are well. Lesson 0037 shows how a whole private network is built.
+
+**Why one server is not enough.** If it crashes, the shop is closed. Such a thing has a name: a **single point of failure**. So we run several equal servers. That brings two new questions.
+
+*Who looks after the servers?* An **auto scaling group** does. You give it a template ("this image, this size") and a minimum and maximum number. The group starts the servers, checks them, replaces a dead one, and adds or removes servers when the traffic changes. You can also give it a timetable, for example more servers in the daytime.
+
+*Which address do customers use?* They need one address, not five. A **load balancer** has this address and passes each request to one of the servers.
+
+```text
+                    ┌──────────── load balancer ────────────┐
+ customers ───────► │ listener: port 443                    │
+                    │ rule: /cart goes to group "cart"      │
+                    └───────┬───────────────┬───────────────┘
+                            ▼               ▼
+                     server 1 (zone a)   server 2 (zone b)     ◄── auto scaling group:
+                       healthy ✔           no answer ✘             "I replace server 2"
+```
+
+**In words**: a customer reaches the load balancer. A **listener** waits on a port. A **rule** looks at the web address and chooses a group of servers, called a **target group**. If no rule matches, the balancer gives a default answer, for example "404 not found".
+
+The balancer asks every server regularly, "are you well?" This is a **health check**. Server 2 does not answer, so it gets no more customers. The auto scaling group replaces it. New servers join the target group by themselves, so nobody keeps a list by hand.
+
+One detail is easy to miss. The group should use the *same* health check as the balancer. Otherwise it only sees "the machine is switched on", and a frozen app stays forever.
+
+There are two main kinds of load balancer:
+
+- A **layer 7** balancer understands HTTP. It can choose by path or by host name.
+- A **layer 4** balancer only passes connections on. It knows less, but it is very fast and works for things that are not HTTP.
+
+The cloud keeps the balancer itself alive and gives it more power when needed. The balancer can listen on the normal web ports 80 and 443. Your app can then run as a normal user on a high port such as 8080. That is safer, because on Linux ports below 1024 normally need administrator rights.
+
+You already know this picture from Kubernetes: a Deployment keeps the right number of Pods, a Service or Ingress spreads the traffic, and a readiness probe is the health check (Lessons 0007, 0009 and 0010). The same ideas exist at the level of whole servers.
+
+⚠️ Everything in this section costs money by the hour. After a cloud experiment, always run `terraform destroy`.
+
+### 3.7 Read along: let the cloud run it for you
+
+You could install a database on one of your own servers. Then you must also make backups, install updates, replace broken disks and wake up at night. A **managed service** does most of that for you. You order "a PostgreSQL database, this size", and you get an address.
+
+The same offer exists for Kubernetes. The best known are **EKS** (Amazon), **GKE** (Google) and **AKS** (Microsoft). The provider runs the control plane, which is the difficult part (Lesson 0005). You add worker servers and your apps.
+
+The worker servers can be your own, or a group that the cloud also looks after, or "serverless" ones that you never see. The nice part is that your images and Kubernetes files stay almost the same. What you practise on your laptop also works there. But "the cluster exists" is not the end of the work. You still need an entrance for traffic, access rights, encrypted secrets, private networks and monitoring.
+
+| | You run it | Managed service |
+| :--- | :--- | :--- |
+| Work for you | Install, update, back up, repair | Choose settings, watch the bill |
+| Control | Full | Limited to what the provider offers |
+| Price | Servers and your time | A higher price per hour |
+| Changing the provider | Easier | Harder: you get used to its special features |
+
+For a small team, a managed database is often the best money it spends. A managed service does not remove your duty, though. You still choose the backups, the access rights and the version.
 
 ---
 
@@ -299,6 +430,23 @@ Is the lab finished?                                       ──► terraform d
 | Extra thing to look after | None | Script | List of servers | **State file** |
 
 Read the last row again. The state file gives Terraform its power, and it is also the main thing that can go wrong. Lesson 0026 is about that file.
+
+### How to choose an infrastructure tool
+
+There is no best tool. There is only a tool that fits your needs. These questions help you compare:
+
+| Question | One side | Other side |
+| :--- | :--- | :--- |
+| What is its main job? | Creates servers and networks | Sets up software on servers. Many tools can do a little of both, but use each for its strength. If you use images, little setup work is left |
+| Which language? | A small special language, such as HCL. Easy to learn, short, and everybody's code looks alike | A normal programming language, for example with **Pulumi**. More power, better editors and tests, but every author writes differently |
+| Does it need its own central server? | Yes: one place to see and enforce everything. But you must run, update and protect that server | No: less to look after |
+| Does it need a helper program (an **agent**) on every server? | Yes: it can keep working in the background. But who installs, updates and protects it? | No: it uses what is already there, such as SSH or the cloud API |
+| Can you work without the paid version? | Yes: you are safe if the price or the owner changes | No: you depend on that company |
+| How big is its community? | Large: answers, ready-made modules, people to hire | Small: you solve problems alone |
+| Does it work with one cloud or with many? | One, for example **CloudFormation** for AWS: it fits this cloud well, but its code is closed and useless elsewhere | Many: you learn one language for all of them |
+| How old is it? | Old: its weak points are known | New: you discover them yourself, perhaps at night |
+
+Think about the last thing at every step: each extra part is one more thing that can fail at three in the morning. By default, Terraform, OpenTofu and Ansible need no central server and no agent. That is one reason why they are popular.
 
 **A word about Terraform and OpenTofu.** Until 2023, Terraform had a fully open-source licence. Then HashiCorp changed the licence for new versions. A group of companies and developers took the last open version and continued it as **OpenTofu**. For a beginner the two are nearly the same. The command is `tofu` instead of `terraform`. Everything in this lesson works with both. Lesson 0027 compares them.
 
@@ -682,6 +830,7 @@ terraform plan -var host_port=80
 ### 6.6 Clean up
 
 ⚠️ `destroy` deletes everything this project manages. In a lab that is what we want. In a real project, stop and read the plan slowly.
+There is no undo. The code can create the things again, but it cannot bring back the data that was in them.
 
 1. In `~/tf-lab/02-web`, run:
    ```bash
@@ -845,6 +994,30 @@ If there is no default and no value, Terraform stops and asks you to type one.
 | `list(string)` | `["cart", "search"]` |
 | `map(string)` | `{ team = "payments", env = "dev" }` |
 | `object({...})` | `{ name = "cart", port = 8081 }` with a fixed shape |
+| `set(string)` | Like a list, but without order and without doubles (Lesson 0027) |
+| `tuple([string, number])` | A list with a fixed length, where each place has its own type |
+| `any` | Anything. This is also the result when you write no type. Better: always write one, so that mistakes are found early |
+
+### Pieces of the language
+
+Everything that gives a value is called an **expression**. You have already used three kinds: a plain value (`8088`), a reference (`var.host_port`) and a value inside a text (`"port ${var.host_port}"`).
+
+For a text with several lines there is a special form, called a **heredoc**:
+
+```hcl
+content = <<-EOT
+  first line
+  second line
+EOT
+```
+
+`<<-EOT` means "the text starts here". `EOT` alone on a line means "it ends here". The small `-` lets you indent the lines for beauty.
+
+Terraform also has many built-in **functions**, for example `upper("abc")`. You can try them without any danger. Type `terraform console`, then type an expression and press Enter. It shows the result and changes nothing. Leave with `exit`.
+
+Nobody knows all resources and settings by heart. People with ten years of experience have the provider's documentation open all day. Looking things up is part of the job.
+
+(You may also meet files that end in `.tf.json`. That is Terraform code written as JSON, usually made by a program.)
 
 ### Version rules
 
@@ -857,6 +1030,23 @@ If there is no default and no value, Terraform stops and asks you to type one.
 
 The first number of a version changes when old files may stop working. That is why we stop before the next first number.
 
+The same is true for Terraform itself. Its makers promise that code written for one 1.x version keeps working with later 1.x versions.
+
+Still, decide yourself *when* you upgrade. The same code should give the same result today and in one year. Three things need a version rule: Terraform itself, every provider and every module. You write the first one like this:
+
+```hcl
+terraform {
+  required_version = ">= 1.9.0, < 2.0.0"
+}
+```
+
+Then an upgrade is a small change in git that a colleague can see, and you try it in dev first.
+
+Two helpers for teams:
+
+- A **version manager** such as `tfenv` or `tenv` installs several Terraform versions next to each other. A small file called `.terraform-version` in the folder says which one to use.
+- The lock file `.terraform.lock.hcl` also holds a **checksum** of each plug-in. That is a fingerprint. If somebody swaps the plug-in for a bad one, the fingerprint is wrong and `init` stops. The file may only know the fingerprints for your own type of computer. If colleagues use another system, `terraform providers lock` can add theirs.
+
 ### Useful options
 
 | Option | Effect |
@@ -866,6 +1056,8 @@ The first number of a version changes when old files may stop working. That is w
 | `terraform apply -auto-approve` | Skip the question. Fine in a lab. Dangerous by hand in production |
 | `terraform init -upgrade` | Look for newer plug-ins inside your version rule |
 | `terraform output -raw url` | Print one output without quotes |
+
+Outputs are also useful for scripts. A script can apply, read the address with `terraform output -raw url`, and ask that address with `curl`. This is a quick first test that the thing really works.
 
 ---
 
@@ -1009,6 +1201,7 @@ In `~/tf-lab/02-web`, show your own web page.
 | `data.aws_ami.ubuntu.id` | A value from a data source |
 | `"http://localhost:${var.host_port}"` | A value inside a text |
 | `path.module` | The folder of the current `.tf` file |
+| `terraform console` | A safe place to try expressions |
 
 **What goes in git?**
 

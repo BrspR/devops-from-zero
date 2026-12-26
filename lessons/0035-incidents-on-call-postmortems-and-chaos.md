@@ -1,6 +1,6 @@
 # Lesson 0035: Incidents, On-Call, Postmortems and Chaos
 
-> Part 4 of 4 about running systems for real people (0032–0035), and the last lesson of this book. Something will break one day. This lesson takes away the fear of that day. At the end we look back at the whole journey, and at what comes next.
+> Part 4 of 4 about running systems for real people (0032–0035), and the last lesson of the main road. (Lessons 0036 to 0040 are for those who want to go further.) Something will break one day. This lesson takes away the fear of that day. At the end we look back at the whole journey, and at what comes next.
 
 ## Before you start
 
@@ -13,6 +13,9 @@
 - Write a postmortem that finds reasons, and not guilty people.
 - Practise a failure before it happens.
 - Run a small, safe chaos experiment in your own cluster.
+- Calculate how many people an on-call plan needs, and how many incidents it can carry.
+- Search for a fault with a method, and not by luck.
+- Turn many small alerts into knowledge about the big weak points.
 
 **Read these lessons first:**
 
@@ -29,7 +32,9 @@
 | First | Sections 1 and 2, then 3.1 to 3.3 | 6.1: a dry run on paper |
 | Second | 3.4 (the story) and 3.5 | Exercise E: write the postmortem |
 | Third | 3.6 and 3.7 | 6.2 to 6.5: a chaos experiment |
-| Fourth | Sections 4, 5 and 7 to 9 | The other exercises, then 6.6 |
+| Fourth | Sections 4, 5 and 7 to 9 | The other exercises, without questions 5 to 7 of Exercise A |
+| Fifth | 3.8 and 3.9 | Questions 5 and 6 of Exercise A |
+| Sixth | 3.10 to 3.13 | Question 7 of Exercise A, then 6.6 |
 | Last | The end of the book, after the answer key | Choose your next project |
 
 **New words in this lesson**
@@ -51,6 +56,11 @@
 | Game day | A planned exercise in which the team practises a failure |
 | Chaos engineering | Breaking something on purpose, in a controlled way, to learn |
 | Hypothesis | A guess that you can test |
+| MTTF, MTTR | Mean time to failure, mean time to repair: how often it breaks, and how long it stays broken |
+| Triage | Deciding who or what needs help first |
+| Confirmation bias | Seeing only the facts that support your first idea |
+| Negative result | A test that shows "this does not work" or "this was not the reason". It is useful |
+| Tag | A short word that you attach to an alert, such as `cause:network` |
 
 ---
 
@@ -103,6 +113,8 @@ This is not weakness. It happens to everybody, also to people with twenty years 
 | The same outage in March and in May | A list of improvements with names and dates |
 | Fear of the next night | Practice |
 
+**An outage has a long tail.** The system was down for two hours, and the damage lasts for days. Orders must be entered again by hand, the hotline is full, parcels leave late, and newspapers or authorities ask questions. So count the whole tail when you ask whether prevention is too expensive.
+
 ### When is it too much?
 
 A single broken page of an internal tool needs a ticket, and not a commander. For everything in between, use this rule: **if you are not sure whether it is an incident, treat it as one.** A false alarm costs ten minutes. A late alarm costs hours.
@@ -134,6 +146,8 @@ What does a healthy on-call plan look like?
 - **Few calls.** If there are more than one or two real incidents in a shift, there is no time to repair the reasons. Then the *system* must be improved, and not the person.
 - **A handover.** "This happened. This is still open. Look at this disk on Thursday."
 - **New people first go along.** At first, they only watch. Then they lead, while somebody experienced watches.
+- **Developers take part.** Somebody who was woken by their own code at 3 a.m. writes the next version differently: with tests, clear logs and a switch to turn it off.
+- **Say thank you.** After a hard night, a free morning and a word in front of the team are right. But do not pay so much for each solved incident that incidents become attractive.
 
 **Your first night alone.** You will be nervous. Here is what experienced people wish somebody had told them:
 
@@ -171,7 +185,11 @@ Imagine a kitchen with water all over the floor. You do not begin by asking why 
 | Restart | The state is broken. It helps often, but it destroys evidence |
 | Add capacity | Only if you *know* that capacity is the problem |
 
-Before a restart, save the evidence quickly: the logs, a picture of the dashboards, `kubectl describe` of one sick Pod. If you can, keep *one* broken Pod out of the traffic and restart the others.
+Before a restart, save the evidence quickly: the logs, a picture of the dashboards, `kubectl describe` of one sick Pod. If you can, keep *one* broken Pod out of the traffic and restart the others. Better still: prepare a small script on a quiet day that collects all this with one command. Then saving the evidence costs seconds, and nobody has to choose between evidence and customers.
+
+"Restart everything" often works, but in a large system it is slow. First look for the one thing that *all* sick services have in common, for example the same database or the same login service. Often it is enough to repair or restart that one.
+
+**A symptom is like a fever.** A fever says "this person is ill". It does not say which illness it is. "All pages hang" is the same: ten different faults look exactly like this from outside. So do not jump from the symptom to a cause. Ask which test would tell two possible causes apart, and do that test.
 
 **The most valuable question of all is: "What has changed?"** Ask about code, configuration, flags, certificates, data, traffic, and about things at your suppliers.
 
@@ -179,7 +197,7 @@ Before a restart, save the evidence quickly: the logs, a picture of the dashboar
 
 | Role | Does | Does **not** do |
 | :--- | :--- | :--- |
-| **Incident commander** | Keeps the overview, decides, distributes work, asks "What is the next step?" | Type commands |
+| **Incident commander** | Keeps the overview, decides, distributes work, removes obstacles, asks "What is the next step?" | Type commands |
 | **Operator** | Changes the system. Says every step aloud before doing it | Answer questions from the management |
 | **Communicator** | Informs customers and colleagues at fixed times | Speculate about the cause |
 | **Writer** | Writes the timeline: what, when, who | Judge |
@@ -269,7 +287,7 @@ A few days later, the team writes a **postmortem**. It has one goal: that this d
 
 **Why blameless?** Suppose the developer who switched on the flag is punished. What does the team learn? "If I make a mistake, I should hide it." Next time, nobody says at 12:21 which flag was changed. The incident then takes three hours.
 
-People do what seems right to them at that moment, with the information that they have. So we do not ask "Who was so careless?" We ask: **"Why did this seem right? And why did the system allow it?"**
+The idea comes from hospitals and from aviation, where a hidden mistake can cost lives. People do what seems right to them at that moment, with the information that they have. So we do not ask "Who was so careless?" We ask: **"Why did this seem right? And why did the system allow it?"**
 
 | Blaming | Blameless |
 | :--- | :--- |
@@ -280,6 +298,8 @@ People do what seems right to them at that moment, with the information that the
 "Be more careful" is never an improvement. People are already careful. Change the system, so that the right thing is easy and the wrong thing is difficult.
 
 **There is rarely one single cause.** In our story, at least five things came together: a query without an index, a test with little data, a flag with a jump from 1% to 100%, a campaign at the same minute, and a runbook without a warning. If any one of them had been different, there would have been no incident, or a smaller one. So the word "root cause" can mislead you. Look for *all* the conditions that were needed.
+
+It also helps to separate the **trigger** from the weakness. The trigger is the last push, here the campaign. The weakness was sleeping in the system before, here the query without an index. If you only remove the trigger, the next push will come.
 
 A useful technique is to ask "why" several times:
 
@@ -297,9 +317,19 @@ Good **action items** have a name, a date, and an end that you can check:
 - ❌ "Improve monitoring."
 - ✅ "Alert when more than 80% of the database connections are in use. Sam, until 15 January."
 
+**Treat the evidence like a detective.** Much of it disappears with the restart. People who were there mix what they *saw* with what they *believe*. Both are useful, but write them down separately. And compare the configuration of today with the backup of last night. This often shows a change that nobody remembers.
+
+**"Somebody typed a wrong number" is not the end of the search.** A large cloud provider once lost an important service for hours, because one number in a command was wrong, and far too many servers were removed. The company did not write "human error" in its report. The tool had allowed it. Afterwards, the tool got a lower limit and works more slowly. Ask also: why did the same runbook work well last time? Did a second person look at it? Has somebody removed a check since then?
+
+**Learn from good days, too.** After an outage, every strange thing looks like a cause. But the same strange things were there on good days. So sometimes look back at a change that went *well*. Who almost typed the wrong command, and how did they notice it? This shows you which safety nets really work.
+
+**If you write a report for customers**, it has three tasks: explain what happened, say sorry, and say what you will do better.
+
+How you speak about an outage counts as much as how you repair it. People forgive a fault more easily than silence or excuses.
+
 ### 3.6 Practice before the fire
 
-You cannot learn to swim while you are drowning. There are four levels of practice. Begin with the first one.
+You cannot learn to swim while you are drowning. Practice costs time and money, and sometimes even a minute of outage. So the management must support it openly. There are four levels of practice. Begin with the first one.
 
 | Level | What you do | Risk |
 | :--- | :--- | :--- |
@@ -319,7 +349,9 @@ Then compare them with what you promised. The first time, the difference is ofte
 
 ### 3.7 Chaos engineering: a scientific experiment
 
-In a large system, some server is always broken. At Netflix, the engineers asked: why wait until it happens at night? They wrote a program that switches off random servers during working hours. They called it **Chaos Monkey**. After that, all teams built services that survive the loss of a server. They had no other choice.
+In a large system, some server is always broken. At Netflix, the engineers asked: why wait until it happens at night? In the cloud, a server disappears too often to ignore it, and too rarely to be sure that every service survives it. So they made it more frequent. They wrote a program that switches off random servers during working hours. They called it **Chaos Monkey**. After that, all teams built services that survive the loss of a server. They had no other choice.
+
+Later, more "monkeys" followed. One makes answers slow. One deletes things that nobody uses. One looks for services that break the agreed rules. The largest one plays the loss of a whole region. The finds were often surprising. For example, some lists of cluster members only grew, and never forgot an old address. Each part was strong, but the whole was not. This is why you must test the whole, too.
 
 **Chaos engineering is not "breaking things and laughing".** It is an experiment, with these steps:
 
@@ -334,15 +366,42 @@ flowchart TD
     G --> H["Repair it, and repeat the experiment"]
 ```
 
-**In words**: first you define what "good" looks like. Then you write down what you expect. You limit the danger. You break exactly one thing, and look at the number. Both results are useful. If the guess was right, you have more trust. If it was wrong, you found a weakness on a Tuesday at ten, and not on Christmas night.
+**In words**: first you define what "good" looks like. Then you write down what you expect. You limit the danger. You break exactly one thing, and look at the number.
+
+Both results are useful. If the guess was right, you have more trust. If it was wrong, you found a weakness on a Tuesday at ten, and not on Christmas night.
+
+Three details make the experiment honest. Choose a number that can be seen from outside, such as finished orders per minute. Check that you can really measure it today. And write down beforehand which result would prove you wrong, because a few errors per hour are normal in every large system.
 
 **Conditions before you begin:**
 
-- You can *see* how the users are (Lesson 0034). Without that, it is only vandalism.
+- You can *see* how the users are (Lesson 0034). Without that, it is only vandalism. Ask also: does the monitoring use the same network that you want to break? If everything is green in the middle of an experiment, be suspicious.
 - The normal weaknesses are already repaired. If you *know* that it will fail, you do not need an experiment. You need a repair.
 - You can stop immediately.
 - Everybody who is affected knows about it. Your boss, too.
 - Begin in a test environment.
+- Your system can afford a few lost requests. If every single request is irreplaceable, choose another method.
+- You can follow one request through all services. If it survives, you want to know what saved it.
+- You have a plan for the time after. The system does not always become healthy by itself when the experiment ends.
+
+**Why is a test environment not enough in the end?** It is smaller, and quieter. Many problems exist only in the complete system. An example: a caller waits 50 ms at most. Service A normally needs 20 ms, sometimes 30, and service B the same. Each one alone is fine. But the caller needs both, one after the other, and sometimes 60 ms are too much. Two safe parts can make an unsafe whole.
+
+**Why do good systems become weak?** There are three quiet reasons:
+
+- **Drift.** Every day, there is a little pressure to be cheaper and faster. Each small step seems harmless. After a year, the system stands at the edge. A system without any reserve does not bend, it breaks at once.
+- **Success hides information.** The better your protection works, the less you see of what it protects you from.
+- **No practice.** People learn to repair what breaks often. What breaks once in five years finds everybody unprepared.
+
+Small and regular stress works against all three, like training for a muscle.
+
+**Four kinds of faults that you can create:** stop a copy; make answers slow; let one certain call fail; and take people away (see below). Slow answers find other mistakes than stopping does: a missing plan B, or a program that breaks when answers arrive in another order. To let one call fail, you can mark a single request at the entrance: "this one will fail between G and H". So you hurt one request, and not all.
+
+**What to break first?** At the beginning, chance is good enough, because there are many weaknesses. Later, think backwards: what does a successful order need? Take away one of these supports. Also study the days on which something broke and *nobody* noticed. Something has caught the fault. What was it? Some companies let a program find these supports in the traces.
+
+**After you have found a weakness:** repair it here, look for the same weakness in all other services, and then let a tool repeat the experiment regularly. The tool needs limits: never stop the last copy, never hit the same customer with every experiment, and tell the monitoring that a test is running.
+
+**Who takes part?** At Netflix, every service takes part, unless its team asks for an exception and explains it. For a beginning, volunteers are better. You get some good stories, and less resistance. And silence does not mean yes. An engineer once announced chaos tests by mail, got no answer, and started. The test environment was broken for a week.
+
+**Test the people, too.** Choose some colleagues by chance. For one day, they are "not there" and may not answer. What can nobody else do? Write this down like the result of an outage. Agree on a code word that means: "This is a real emergency, the exercise is over."
 
 👉 **Now try 6.2 to 6.5.**
 
@@ -354,6 +413,268 @@ flowchart TD
 > - **Automation surprise.** Many large outages began with a tool that did exactly what it was told, on far too many machines. Add chaos experiments for your automation: what does it do if it gets an empty list?
 > - **People are part of the system.** Try an exercise in which the most experienced person may not say anything. You will find out quickly which knowledge exists only in one head.
 > - **Tools for Kubernetes.** Chaos Mesh and LitmusChaos can kill Pods, slow down networks and fill disks, with time limits. Learn the principle by hand first.
+
+### 3.8 On call in numbers: how much is healthy?
+
+Section 3.1 described a healthy plan in words. This part gives you numbers, so that you can discuss it with your team and your manager.
+
+**Why we care about the repair time.** The users feel two things: how often it breaks, and how long it stays broken. The technical names are *mean time to failure* (MTTF, the average time until the next failure) and *mean time to repair* (MTTR). People make the second one longer. Someone must wake up, find the laptop, log in and read. So a system that repairs itself can fail *more often* than another one and still be available for a larger part of the year.
+
+Where a person is needed, preparation helps more than talent. Google found that a written guide for an alert (a runbook or *playbook*) makes the repair about three times faster than improvising. An engineer who has practised and holds a good runbook beats the lonely hero.
+
+**How fast must you react?** This follows from the SLO, and not from a feeling. 99.99% leaves about 13 minutes per quarter. If you need 15 minutes to reach your laptop, the budget is gone before you begin. Common values are 5 minutes for a service that users see directly, and 30 minutes for others. Everything that is not a page waits for working hours. A page, on the other hand, comes before all other work, also before your project.
+
+Let the alert reach you in more than one way, for example first a message in an app, and then a phone call. One of the two will wake you, also when the internet is slow.
+
+**How much time?** At least half of an SRE's time belongs to engineering (Lesson 0034, section 3.7). Of the rest, at most a quarter of the total time should be on-call duty. Now you can calculate the team. Each week needs a primary and a secondary, so two person-weeks. If nobody should be on call for more than one week in four, you need **eight people**.
+
+With two teams in different parts of the world, each covers its own daytime, and **six people per place** are enough. Nobody has to work at night, which is healthier. The price: two teams must keep each other informed.
+
+Why only *one* primary, and not the whole team? If ten people get the same alert, each one thinks that another one will take it. And nine are disturbed for nothing.
+
+What does the secondary do? This varies. In some teams the secondary takes only the calls that the primary misses. In others the secondary also handles the small, less urgent work. Two related teams can also be the secondary for each other.
+
+**How many incidents?** One incident costs much more than the repair. You also search for the reason, write the postmortem and repair the weak point. Together that is about six hours. So in a shift of 12 hours, there is room for **at most two incidents**. The normal number should be zero. If the same small thing wakes you every night, the plan is not balanced, even if each case takes only five minutes.
+
+**Pay or free time.** Give something in return for duty outside working hours, and set an upper limit for it. The limit protects people from taking too many shifts for the money.
+
+#### Feeling safe
+
+Your brain has two ways to think. One is fast and automatic: you see something, and your hand moves. The other is slow and careful. Under stress, the body pushes you to the fast way. "The last three times it was the network, so it is the network again." This trap is called **confirmation bias**: you look only for facts that support your first idea.
+
+The fast way feels good, but in an incident the slow way is usually better. The right balance is this: act on facts, step by step, and question your ideas while you act.
+
+Three things take away enough fear to think slowly:
+
+1. **Clear ways to get help.** You know whom to call. Developers of the service are also reachable.
+2. **A clear procedure** for incidents, so that you do not have to invent one (3.3 and 3.11).
+3. **Blameless postmortems** (3.5). You know that nobody will hunt you afterwards.
+
+#### Too much, and what to do about it
+
+Sometimes the load is too high. Then treat it like any other engineering problem, with measurable goals: "fewer than 5 tickets per day, fewer than 2 pages per shift, by the end of March". The usual tools:
+
+- Repair the monitoring. Each alert must match something that threatens the SLO.
+- One incident should create about one page. If a broken switch sends 60 messages, group them. During a big outage, a storm of messages also disturbs the people who repair it. Silence the doubles.
+- Borrow an experienced SRE from another team for some months.
+- As a last step, **give the pager back**. Until the service is good enough, its developers are on call for it, or both teams share the duty. This is not a punishment. Both sides look at the list of problems and work it off together.
+
+Being on call is not a goal in itself. It is the way to stay in touch with reality. Engineers who feel how the system behaves build better systems.
+
+#### Too little is also a risk
+
+If nothing happens for half a year, people forget how the system works. They become unsure, or too sure of themselves. So each engineer should be on call at least once or twice per quarter. This also means that a rotation can be too large.
+
+And if a shift almost never brings a single event, ask if this service needs somebody awake at night at all.
+
+For the time between the shifts, use practice (3.6): a weekly game in which one person plays an old incident, and a yearly exercise in which the whole company practises a disaster for several days.
+
+👉 **Now try question 5 in Exercise A, Section 12.**
+
+### 3.9 A method for finding the fault
+
+Some people seem to find each fault by magic. They do not. They follow a method, and they know the system. You can learn both. The first one is in this section.
+
+```mermaid
+flowchart LR
+    R["Report"] --> T["Triage: help first"]
+    T --> E["Examine"]
+    E --> D["Diagnose: make guesses"]
+    D --> X["Test one guess"]
+    X -- "wrong" --> E
+    X -- "right" --> C["Cure and write down"]
+```
+
+**In words**: a report comes in. You first reduce the damage. Then you look at the system, make a guess, and test it. If the guess was wrong, you look again. You go around this circle until a guess survives. Then you repair, and you write it down.
+
+This is how a doctor works, too: complaint, first aid, examination, possible illnesses, test.
+
+#### Report
+
+A good report has three parts: what did you expect, what happened, and how can one repeat it? Use the same form for everybody, and put each report into a ticket system that you can search. Do not send it to your favourite colleague. That person becomes the helper for everything, and nobody else learns about the problem. The form can also help the reporter: it asks for the details that you always need, and it offers a small test or repair that people can do themselves.
+
+#### Triage
+
+*Triage* is a word from hospitals: who needs help first? You know the answer from 3.2: first the users, then the cause. Pilots learn the same rule. In an emergency they first keep the plane in the air, and then look for the fault. If the system is damaging data, it is better to stop it completely than to let it run.
+
+#### Examine
+
+- **Metrics**: what do the graphs show, and when did it begin?
+- **Logs**: they are most useful when they have a fixed structure (Lesson 0014), and when you can raise the level of detail *while the program runs*, without a restart. With much traffic, log only one request in a thousand, or only requests that match a filter.
+- **Traces**: which service did the slow request visit? For that, all services must pass on the same request number.
+- **State pages**: a page in the program that shows its current settings, open connections and last errors.
+- **Your own small client**: send a request yourself, for example with `curl`, and look at the complete answer. If the test from outside only says "failed", improve it, so that it also shows *what* came back.
+- **Special tools**: if you ask the same question every month, write a small tool for it, and share it.
+
+#### Diagnose
+
+These four ways of thinking lead to good guesses:
+
+1. **Simplify.** Each part receives something and gives something back. Send in test data with a known result, and look between the parts: where does right become wrong? If you can repeat the fault in a test system, you have won half of the battle.
+2. **Divide.** With few parts, go from one end to the other. With many parts, cut the chain in the middle: is the data still right here? Then you know which half contains the fault. Cut again.
+3. **Ask "what", "where" and "why".** *What* is the program doing at the moment? *Where* does it use its time and memory? *Why* does it do that? For example: the database is slow. What? It uses all of its CPU. Where? It is sorting. Why? The query asks for an order that has no index.
+4. **Ask what touched it last.** A running system tends to keep running until something pushes it: a release, a new setting, more traffic. Keep a log of all changes, and draw them as lines into your graphs. Then you see at one glance that the errors began one minute after release 5.2.
+
+#### Test
+
+A good test separates the guesses. "Can the app reach the database?" is good: with *yes*, a network fault is out; with *no*, a slow query is out. Begin with the most probable guess, and with tests that are safe. It often helps to walk the way of the program yourself, step by step: the same machine, the same address, the same user. Three warnings:
+
+- **The test may lie.** From your laptop, the database does not answer, because a firewall blocks laptops. The server may reach it without a problem. Test from the place that has the trouble.
+- **The test may change the system.** Very detailed logs make a slow program even slower. Is it slow because of the fault, or because of your logs?
+- **Some tests only suggest.** Faults that depend on exact timing are hard to repeat. "It did not happen in ten tries" proves little.
+
+Write down what you guessed, what you did and what you saw. After an hour you will not remember, and you need the list to put everything back to normal. A shared chat is a good place. It adds the time by itself, and others can follow without disturbing you.
+
+#### Traps
+
+- You look at a graph that has nothing to do with it, or you read it in a wrong way.
+- You do not know how to change the system safely, or how to undo a change.
+- You love an unlikely theory. Common things are common. If you hear hooves in the city, think of horses and not of zebras. If two explanations fit equally well, try the simpler one first. And yet, now and then it is a zebra. In large systems, several small faults can also act together.
+- You hold on to the reason of the last incident.
+- You take a coincidence for a cause. Two curves rise together. Perhaps one causes the other, perhaps a third thing drives both, and with thousands of curves some match by pure chance.
+
+#### Cure, and accept "probable"
+
+In production, you often cannot *prove* the cause. Too many things act together, and you cannot break it again to check. "This was very probably the reason" is an honest result. Write down what went wrong, how you found it, how you repaired it, and how it can be prevented. Then look if the same mistake is hiding in other places.
+
+**A negative result is a result.** "We tested the new web server. It cannot hold more than 800 connections, so we did not choose it." This sentence saves the next team a month. Publish it, together with the tools that you used. Be a little suspicious of a report that mentions no failure at all. Either the author did not look closely, or they left something out.
+
+#### A short example
+
+A team launches a new service, and its answers become slower each hour. The number of requests has not changed. First, they add servers. This does not cure anything, but it lets the launch go on while they search.
+
+Then they ask "where does the time go?" A profile shows: the program reads through a list for each request. The question "what touched it last?" leads to a security scan that runs since yesterday. Each request with an unknown address adds one more entry to this list, and nothing ever removes one. So the reason was not *more* work, but a *different kind* of work. They remove the useless entries, and the service is fast again.
+
+**Make it easier for next time.** Build metrics and structured logs in from the first day. Give the parts clear interfaces, so that you can look between them. And give each request one number that all services pass on.
+
+#### "A trained person will not do that"
+
+During the Apollo programme, a child played with a simulator of the spaceship and started a wrong program in the middle of the flight. The simulator crashed. An engineer wanted to add a check to the software. The answer was: a trained astronaut will never do this. So only a note was written. On a later real flight, a trained astronaut did exactly this, and important data was lost. The note helped the team to repair it in time.
+
+The lesson: if a mistake is possible, one day somebody will make it. Add a check to the software. If you cannot, then at least write the danger down, together with the way back.
+
+👉 **Now try question 6 in Exercise A, Section 12.**
+
+### 3.10 Three kinds of emergencies that we cause ourselves
+
+Many emergencies begin with something that we did. Three typical kinds, each with its lessons:
+
+**1. The test that went too far.** A team blocks one database on purpose, to find hidden dependencies. Within minutes, several other services fail, which nobody expected. The team wants to end the test, and the command for it does not work.
+
+- Stop the test at once when it hurts more than planned.
+- Test the way back **before** the test. An "undo" that was never tried is only a hope.
+- A process that nobody knows is not a process. The new incident plan was good, but half of the people had never heard of it.
+
+**2. The change that looked harmless.** A small change of configuration goes to all servers on a Friday. It was seen as low risk, so the test on the first servers was short. A rare combination of settings makes the program crash everywhere.
+
+- **Each** change goes out step by step, also the harmless one.
+- The author watches the alerts and the chat after the change. In this story, the author did, and could undo it within minutes. That was luck, and luck is not a plan.
+- Your own tools may depend on the broken system. If the login service is down, can you still log in to repair it? Keep a second way for access and for talking to each other, and command-line tools that work without the fancy web page. Use them now and then, so that you know they work.
+- A speed limit for changes is a gift: it gives you time to notice.
+
+**3. The automation that did too much.** A tool for old servers gets the wrong list and begins to erase healthy ones.
+
+- Stop **all** automation first. Do not try to find out which one it is.
+- Move the users to another place. A page that is a little slower is better than no page.
+- Rebuild in the order of importance. And expect that the rebuilding itself becomes a problem: when hundreds of machines load their system at the same time, the network and the install server are overloaded. Test a mass rebuild once, before you need it.
+
+**What all of them share.** Each problem had a solution, even if nobody saw it at first. If you do not find it, ask more people, and quickly. The person who caused it is often the one who knows most about it, so nobody must be afraid to say "that was me".
+
+Afterwards, write the history down, and check that the actions are really done. Do not stop at the small repair ("this one setting now has a check"). Ask the harder question, too: "why could one setting stop everything?" And ask big questions before life asks them: What if the power fails in the whole building? What if there is water on the floor of the server room? What if one data centre is gone until tomorrow? What if somebody attacks us? Who does what in the first ten minutes?
+
+### 3.11 Managing a larger incident
+
+You know the four roles from 3.3. The system comes from fire departments, where people who have never met must work together within minutes. When an incident grows, a few more rules help.
+
+**Clear roles give freedom.** This sounds strange. But if I know that Lena writes to the customers, I can forget the customers and look only at the database. If I am not sure, I have to think about both.
+
+**Roles can split.** If the commander has too much to do, they create groups: "Mia leads the database group. Tom leads the payment group." Each leader works with the same rules. The other way round is also true: **the commander holds each role that nobody else has.** If there is no writer, the commander writes, or gives the task to somebody.
+
+**The writer grows into a planner.** In a long incident, somebody must think about tomorrow: write tickets, order food, organise the handover to the next shift. This person also keeps the most important list of all: **what is different from normal at the moment?** "Alerts for group B are silenced. The suggestions are switched off. Server 7 is out of the traffic." After the incident, each line must be undone.
+
+**One known place.** People must know where to find the commander: a room, a call or a channel. A text channel has a big advantage: it keeps a log by itself. A small bot can write all alerts of the service into it.
+
+**A living document.** The state of the incident lives in one document that several people can edit at the same time. The commander makes sure that it is up to date, also when somebody else is typing. It may be messy, but the most important things are at the top: summary, who has which role, current state, what must happen before we close it (for example "30 minutes with normal numbers").
+
+Use a template. Keep it afterwards, because it is the best source for the postmortem. ⚠️ Do not keep this document on the system that you are repairing.
+
+**When do you declare?** Section 2 gave you signs. One more is a time limit: if an hour of concentrated work has not solved it, declare. And do not wait too long in general. It is easier to declare early and to close it after ten minutes than to bring order into chaos three hours later.
+
+**Practise the process while nothing burns.** People forget it quickly. Use the same roles for normal work: a big planned change with several teams, or a disaster exercise. You can also replay an old incident that another team has solved.
+
+**A short list for the wall:**
+
+1. **Prioritise**: stop the damage, bring the service back, save the evidence.
+2. **Prepare**: write the plan before, together with the people who will use it.
+3. **Trust**: let each person work freely inside their role.
+4. **Watch yourself**: if you feel panic, say so and get more help.
+5. **Look around**: from time to time, ask if your current way is still the best one.
+6. **Practise**, and **change roles**: whoever was the commander last time takes another role today.
+
+### 3.12 Making postmortems a habit
+
+One good postmortem is nice. A whole company that learns is much better. That needs some rules and some patience.
+
+**Decide beforehand when you write one.** A usual list: users felt it for longer than X minutes; any data was lost; the person on call had to intervene (a rollback, moving the traffic); the repair took longer than Y; the monitoring did not notice it and a person found it by chance.
+
+The last point is important: if no alert came, there is a gap in the monitoring. In addition, anybody who was affected may ask for one. A postmortem costs time, so do not write one for each small thing. But do not see it as a punishment either.
+
+**Never look down on a team that writes many.** If people laugh about "the team with all the postmortems", the postmortems will stop, and the outages will not.
+
+**Change anger into action.** Suppose that somebody writes: "This old tool is broken every week! I am sick of it, we should throw it away." The person is right, but nobody will act on this sentence. Write: "The tool needed four manual repairs this month. A rewrite of the import would remove all four. The next person on call will be thankful."
+
+**Review it.** A draft that nobody has read might as well not exist. Experienced engineers should ask:
+
+- Was all the important data saved?
+- Is the impact complete?
+- Did we dig deep enough for the causes?
+- Are the actions the right ones, and is their priority right?
+- Are the actions sensible? Right after an outage, people wish for extreme things. Look at them again some days later. A small test may protect you better than one more alert.
+- Did everybody hear about it who should?
+
+Use a tool in which several people can write and comment at the same time. A small program can prepare the draft: it copies the alerts, the chat and the graphs of the incident into the template. Set a regular meeting for open drafts, so that they get finished.
+
+**Share it.** Begin with the team, and then go as wide as possible. Remove customer data first. Keep all postmortems in one place where everybody can search.
+
+**Keep the habit alive:**
+
+- A "postmortem of the month" in the company newsletter.
+- A reading club: people meet, and discuss an interesting old one, also with those who were not there.
+- A role play, in which the original commander is present and the others play the roles again.
+- Leaders take part. If the head of the company praises a good postmortem, everybody notices.
+- **Reward the right behaviour openly.** At Google, an engineer made a change that took a service down for some minutes, noticed it at once, and rolled it back. The engineer was praised in front of many colleagues, for the fast and careful reaction.
+- Begin with a trial of some months, if people are afraid of the extra work.
+- Ask the teams now and then: does the process help you? What is annoying? Then improve the process, too.
+
+### 3.13 Tracking all outages, also the small ones
+
+Suppose that your car makes a small noise each week. No single noise is worth a visit to the garage. But if you write them down, you see: it is always on cold mornings, and it becomes more frequent.
+
+Postmortems have the same blind spot. They exist only for big incidents. A small problem that happens every day never gets one. Neither does a problem that hits twenty teams a little. And without a starting number, you cannot say if your work has improved anything. So good teams also keep a **list of all alerts and outages**.
+
+A simple tool for this does five things:
+
+1. **It collects.** Every alert lands in one place, also those that nobody answered. (An alert without an answer goes to the next person after some minutes.) Each team sees one list instead of five mailboxes.
+2. **It groups.** One broken network switch can send 40 alerts to 6 teams. The tool lets people combine them into *one* incident. Now you can count incidents per day as well as alerts per day. The difference between these two shows how noisy your monitoring is.
+3. **It takes notes.** Not each alert was an incident. Some were false alarms, some were tests. Mark them.
+4. **It has free tags.** People add short words, such as `cause:network`, `cause:network:switch` or `action:rollback`. Do not force a fixed list on everybody. Each team knows best what it needs, and good tags spread on their own.
+5. **It writes the handover.** At the end of the shift, the tool makes a message with everything that happened and that is still open. The same list is the basis of the weekly meeting.
+
+**What can you learn from it?** There are three levels:
+
+| Level | Question | Example |
+| :--- | :--- | :--- |
+| Count | How many alerts per week, per shift? | 14 this week |
+| Compare | Is this more than last month? More than other teams? | Twice as many as in May |
+| Understand | What is the shared reason? | A third have the tag `cause:certificate` |
+
+Be careful with simple counting. "The database causes most incidents" may only mean that the database has the most nervous alerts. A number of incidents says nothing about how bad or how difficult they were. To see trends over many postmortems, give the template some fixed fields, for example cause, detection and duration.
+
+**During an incident**, the list helps as well. The first question is often: "Have we seen this before, and what did we do?" The second: "Do others have trouble at the same time?" If you see that the database team is already working on an incident, you do not have to search in your own code. You can link your incident to theirs. And if the database looks sick, but its team has no alert at all, call them. Perhaps they do not know it yet.
+
+Some teams use the same list as a diary for silent things: "Somebody used the emergency account at 14:10", or "the yearly key change was done". Nobody is woken, but later you can find it.
+
+👉 **Now try question 7 in Exercise A, Section 12.**
 
 ---
 
@@ -840,6 +1161,19 @@ What could be such a common reason in real life? The same node, the same wrong r
 | Operator | "I am doing X now." … "Done." |
 | Communicator | "Next update at ..." |
 
+| Healthy limits | |
+| :--- | :--- |
+| Time on call per person | At most 25% |
+| People for one place, two places | 8, or 6 + 6 |
+| Incidents per 12-hour shift | At most 2. Normal is 0 |
+| Declare an incident at the latest | After an hour without a solution |
+
+| Finding a fault | |
+| :--- | :--- |
+| The circle | Report → triage → examine → guess → test → cure |
+| Four ways to a guess | Simplify, divide, ask what/where/why, ask what touched it last |
+| A good test | Its result excludes at least one guess |
+
 | Goal | Command |
 | :--- | :--- |
 | Where am I? | `kubectl config current-context` |
@@ -860,6 +1194,9 @@ With Argo CD, you go back with a change in git (Lesson 0014).
 2. What does the incident commander not do, and why?
 3. Name three signs of a healthy on-call plan.
 4. What is the difference between chaos engineering and vandalism?
+5. A team of four people shares the on-call duty, with a primary and a secondary each week. How much of their time is each person on duty? Is this healthy?
+6. The app cannot reach the database. You try it from your laptop, and it does not work there either. A colleague says: "So the database is down." What is wrong with this test, and what is a better one?
+7. In one month there were 200 alerts, but only 20 incidents. What does this tell you, and what do you do?
 
 ### B. Command Practice (predict before running)
 
@@ -958,6 +1295,9 @@ What do you need before the first chaos experiment?
 2. The commander does not type commands. A person who is deep in a technical detail loses the overview.
 3. For example: two people per shift, a rotation with enough people, few calls, time off in return, a real handover.
 4. Chaos engineering has a hypothesis, a measurement, a limit and a way to stop, and the people involved know about it.
+5. Two duties per week for four people: each person is on duty in two of four weeks, so half of the time. That is twice the healthy limit of a quarter. The team needs eight people, a second team in another place, or a simpler service.
+6. A firewall may block laptops while the server is allowed. The test does not separate the guesses. Test from the place that has the trouble, for example from inside the Pod of the app. Then test from a second Pod. If only the app fails, the database is not down.
+7. On average, one incident sends ten alerts. The monitoring is noisy. Group alerts that belong together, delete those that nobody acts on, and tag the incidents to find the shared causes.
 
 ### Section B
 1. Yes, the Deployment creates a new one. And yes, the customer sees some failures until it is ready.
@@ -1046,6 +1386,8 @@ In Lesson 0001, you may not have known what a container is. Here is the road beh
 | Data | 0028–0031 | Choose a database, copy it, keep it correct, and work with messages |
 | Reliability | 0032–0035 | Build things that survive, measure them, and stay calm when they break |
 
+Five more lessons wait if you want to go further. They are for reading in small pieces, and in any order: very large systems (0036), security (0037), architecture and teams (0038), the future of data systems (0039), and SRE teams and launches (0040).
+
 ### The ideas that came back again and again
 
 Technologies change. These ideas stay:
@@ -1061,7 +1403,7 @@ Technologies change. These ideas stay:
 
 ### What to do next
 
-You do not need another book now. You need something that is yours.
+Before you read on, build something. You need something that is yours.
 
 **Build one complete project.** Take a small app, your own or a free one, and give it everything:
 
@@ -1086,7 +1428,7 @@ It will take longer than you think, and you will get stuck. That is the learning
 
 Every experienced person whom you admire has deleted the wrong thing, restarted the wrong server, and sat in front of an error for hours because of one missing space. They are not people who make no mistakes. They are people who kept going, wrote down what they learned, and asked for help.
 
-You have worked through 35 lessons. You are one of these people now. Welcome.
+You have worked through the whole main road, 35 lessons. You are one of these people now. Welcome.
 
 ---
 
@@ -1097,6 +1439,6 @@ You have worked through 35 lessons. You are one of these people now. Welcome.
 
 ## Further reading
 
-- Beyer, Jones, Petoff, Murphy (editors), *Site Reliability Engineering* (2016), Chapter 11 "Being On-Call", Chapter 12 "Effective Troubleshooting", Chapter 13 "Emergency Response", Chapter 14 "Managing Incidents" and Chapter 15 "Postmortem Culture". Free to read at `https://sre.google/books/`.
-- Michael T. Nygard, *Release It!*, 2nd edition (2018), Chapter 17 "Chaos Engineering".
+- Beyer, Jones, Petoff, Murphy (editors), *Site Reliability Engineering* (2016), Chapter 11 "Being On-Call", Chapter 12 "Effective Troubleshooting", Chapter 13 "Emergency Response", Chapter 14 "Managing Incidents", Chapter 15 "Postmortem Culture" and Chapter 16 "Tracking Outages". Free to read at `https://sre.google/books/`.
+- Michael T. Nygard, *Release It!*, 2nd edition (2018), Chapter 2 (the investigation of an outage), Chapter 10 (the report about the storage outage) and Chapter 17 "Chaos Engineering".
 - "Principles of Chaos Engineering": `https://principlesofchaos.org/`

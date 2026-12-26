@@ -24,10 +24,13 @@
 
 | Sitting | Read | Then do |
 | :--- | :--- | :--- |
-| First | Sections 1 and 2, then 3.2 and 3.3 | 6.1 to 6.5: an index, and percentiles |
-| Second | 3.1 | 6.6 and 6.7: documents and a graph |
+| First | Section 1, then 2.4, 3.2 and 3.3 | 6.1 to 6.5: an index, and percentiles |
+| Second | 2.1 to 2.3, and 3.1 | 6.6 and 6.7: documents and a graph |
 | Third | 3.4 and 3.5 | 6.8: pull the plug |
 | Fourth | 3.6 to 3.8, and Sections 4, 5 and 7 to 9 | The exercises, then 6.9 |
+| Later, part 1 | 3.9 to 3.11: more about models | Nothing to type. The labs and exercises do not need these parts |
+| Later, part 2 | 3.12 and 3.13: more about engines and reports | Nothing to type |
+| Later, part 3 | 3.14 to 3.16: more about formats, and which store fits which need | Nothing to type. If you read only one extra part, read 3.16 |
 
 The lab database can wait between two sittings. If you restarted your laptop, start it again with `docker start pg-lab`.
 
@@ -39,6 +42,7 @@ The lab database can wait between two sittings. If you restarted your laptop, st
 | PostgreSQL (Postgres) | A popular free database that stores data in tables |
 | SQL | Structured Query Language: the language for asking questions to such a database |
 | Query | One question or command that you send to a database |
+| Transaction | A group of changes that happens completely or not at all (Lesson 0030) |
 | Load | How much work a system gets, for example requests per second |
 | Latency / response time | How long someone waits for an answer |
 | Percentile | "This many percent of the requests were at least this fast" |
@@ -50,6 +54,17 @@ The lab database can wait between two sittings. If you restarted your laptop, st
 | WAL | Write-Ahead Log: a diary of changes, written before the real change |
 | Schema | The agreed shape of data: which fields exist and which type they have |
 | Encoding | Turning data into bytes, so that it can be saved or sent |
+| Load parameter | A number that describes the work of a system, such as reads per write |
+| Throughput | How much work gets done per second |
+| Normalised | Each fact is stored only once |
+| Declarative | You describe the result that you want, not the steps |
+| Compaction | Merging old files into fewer new ones, and leaving out old values |
+| Data warehouse | A separate database for reports, with the history of the whole company |
+| Materialised view | The saved answer of a question |
+| Compatible | Old and new versions can read each other's data |
+| Schema registry | A list of all versions of a schema, with a check for new ones |
+| RPC | Remote Procedure Call: calling a function on another machine |
+| Object store | A service that keeps files under a name, with a web address, such as Amazon S3 or MinIO |
 
 ---
 
@@ -69,6 +84,26 @@ This lesson looks at two questions:
 
 1. **How do we describe data?** Is it a table, a document, or a network of connected things? This is the *data model*.
 2. **How does the database keep it on disk?** What happens when you press "save", and how does it find one row among a million? This is the *storage engine*.
+
+### The building blocks of a data system
+
+Many programs are **data-intensive**. That means that the processor is rarely the problem. The problem is the amount of data, its complicated shape, or how fast it changes. The opposite is **compute-intensive**: the program mainly calculates, for example when it makes a film smaller.
+
+Most data-intensive programs are put together from the same five blocks:
+
+| Block | Its job |
+| :--- | :--- |
+| Database | Keep data, so that you can find it again |
+| **Cache** | Remember the result of slow work, so that the next reader gets it quickly |
+| **Search index** | Find things by words, or filter them in many ways |
+| **Message system** | Hand work to another program, which does it later (Lesson 0031) |
+| **Batch job** | Work through a big pile of collected data from time to time (Lesson 0031) |
+
+The borders between these blocks are not sharp. Redis is a cache, but some teams use it as a message queue. Kafka is a message system, but it keeps messages as safely as a database.
+
+One tool rarely does everything well. So a team connects several tools, and its own code keeps them in step. For example, when a price changes in the database, the code must also change the cache and the search index. **At that moment the team has built a new data system of its own.** Now the team must answer the hard questions: is the cache ever wrong? What do users see when one part is down?
+
+The best design is not only a technical question. It also depends on what your people know, which old systems must stay, how much time you have, how much risk the company accepts, and what the law demands.
 
 ### Why does an operations person need this?
 
@@ -116,6 +151,12 @@ Things break. We separate two words:
 
 **Reliability means that faults do not become failures.** A car with a flat tyre and a spare wheel still arrives.
 
+"Works" has four parts. The program does what the user expected. It survives strange input and user mistakes. It is fast enough for the normal load. And it keeps strangers out.
+
+A system that can handle faults is called **fault-tolerant** or **resilient**. No system can handle *every* fault. So always say which faults you mean: one dead disk, one dead machine, or one dead data centre.
+
+Usually we let faults happen and survive them, because we can never prevent all of them. Security is different. If a stranger has copied your data, no repair can undo it. There, prevention is better than any cure.
+
 There are three groups of faults:
 
 | Group | Example | What helps |
@@ -126,26 +167,85 @@ There are three groups of faults:
 
 Mistakes by people cause a large part of all outages. That is not an insult. It means that a good system must expect tired people.
 
+**Hardware faults** are normal when you have many machines. One disk may live for many years. But if you have 10,000 disks, about one of them dies every day. The first answer is a second part inside the same machine: two power supplies, or several disks that hold the same data (**RAID**). The second answer is software that survives the loss of a *whole machine*.
+
+This matters even more in the cloud. A rented virtual machine can disappear without a warning, because the provider cares more about flexibility than about one single machine. It has one more advantage: you can update and restart the machines one by one, and the users notice nothing.
+
+**Software faults** are often worse. Hardware usually breaks in one place at a time. A bug is in *every* copy of the program, so all copies can fail together. Such a bug can sleep for years. It wakes up when a silent assumption stops being true, for example "this list is never empty". Other examples are a program that eats all the memory, a slow service that others depend on, and a small fault that pushes the next part over, like dominoes (Lesson 0032).
+
+There is no single cure for software faults. Many small things help: question your assumptions, test, separate programs from each other, let a broken program stop and restart, and watch it in production. A system can also check itself all the time. For example, a message system can compare "messages in" with "messages out", and raise an alarm when the numbers do not fit.
+
+**Mistakes by people** are often wrong settings. These habits help:
+
+- Make the right way easy and the wrong way hard. But do not lock everything. People then find a way around it.
+- Give people a safe place to try things, with realistic data and without real users.
+- Test on every level: small parts, the whole system, and by hand.
+- Make it quick to go back. Release slowly, so that a mistake hits only a few users first. Keep a way to calculate results again, if the old calculation was wrong.
+- Watch the system with clear numbers. This is also called **telemetry**.
+- Train people, and lead them well.
+
+**Do small programs need this too?** Yes. Think of a photo app that loses the only pictures of somebody's children. Sometimes you may save effort, for example in a first test product. That is fine when you decide it openly, and not by accident.
+
 ### 2.2 Scalability: it still works with more load
 
 "Is it scalable?" has no yes or no answer. Ask instead: **"If the load doubles, what do we do?"**
 
 First you describe the load with numbers. Which number matters depends on the system. For a shop, it may be payments per second. For a chat, it may be the number of people in one room.
 
+These numbers are called **load parameters**. Other examples are the number of reads for each write, or how often the cache has the answer. Sometimes the average matters. Sometimes a few extreme cases matter more.
+
+Here is a famous example. A social network shows each user a page with the newest posts of everybody they follow. There are two ways to build it:
+
+1. **Work when reading.** Save each post once. When somebody opens the page, collect the posts of all the people they follow. Writing is cheap, reading is expensive.
+2. **Work when writing.** Every user has a ready-made list, like a mailbox. A new post is copied into the mailbox of every follower. Reading is cheap, writing is expensive.
+
+People read far more often than they post, so the second way is usually better. But a star with 20 million followers causes 20 million copies for one post. The real solution is a mix: normal posts are copied, and the posts of stars are fetched when somebody reads. One request that causes many others is called **fan-out**. Here, the number of followers is the load parameter that decides everything.
+
+**Remember the pattern: you can do the work at write time or at read time.** You will meet it again with indexes.
+
+When you know your load parameters, ask two questions. If the load grows and the machines stay the same, how much slower does it get? And if the speed must stay the same, how many more machines do we need?
+
 Then there are two directions:
 
 - **Scale up** (vertical): a bigger machine. Simple, but there is an upper limit, and big machines are expensive.
-- **Scale out** (horizontal): more machines. Almost no limit, but the machines must work together, and that is hard for data.
+- **Scale out** (horizontal): more machines. Almost no limit, but the machines must work together, and that is hard for data. This direction becomes more important each year. A single processor core hardly gets faster any more. New machines have *more* cores instead, so programs must learn to do work side by side.
 
 You can add a copy of a web app at any time, because it remembers nothing. We call such a program **stateless**. A database remembers everything, so it is **stateful**. That is why databases are the hard part, and why Lesson 0029 exists.
 
+More advice about growing:
+
+- **Mix the two directions.** A few strong machines can be cheaper and simpler than a hundred tiny ones. Many small machines that share neither memory nor disk are called a **shared-nothing** design.
+- **Automatic or by hand?** An **elastic** system adds machines by itself when the load grows. This is useful when the load is hard to predict. Adding machines by hand is simpler, and has fewer surprises.
+- **Expect to think again.** A design for today's load rarely works for ten times that load.
+- **There is no magic recipe.** 100,000 tiny requests per second and three giant files per minute can move the same amount of data. They still need completely different systems.
+- **A scalable design is a bet.** It assumes that some actions are common and others are rare. If the bet is wrong, the work was wasted. A young product should first learn quickly what its users want. Planning for millions of users who do not exist yet makes it slow and stiff.
+
 ### 2.3 Maintainability: people can still work with it next year
 
-Most of the cost of a system comes after the first release. Three things help:
+Most of the cost of a system comes after the first release: repairs, updates, new wishes, a move to a new platform. An old system that nobody likes to touch is called a **legacy system**. Somebody built it with good intentions, and today everybody is afraid of it. So let us not build the next one. Three things help:
 
-1. **It is comfortable to operate**: good monitoring, clear documents, no surprises.
-2. **The design is simple**: a new colleague can understand it.
-3. **Change is possible**: new wishes do not mean starting again.
+1. **It is comfortable to operate** (operability): good monitoring, clear documents, no surprises.
+2. **The design is simple** (simplicity): a new colleague can understand it.
+3. **Change is possible** (evolvability): new wishes do not mean starting again.
+
+**Operability.** Good operators can often save weak software. But good software cannot run well with bad operations. Operators watch the system, repair it, and look for causes. They install updates, plan for growth, move programs to new platforms, keep the system secure, and write down what they know, so that the knowledge stays when a person leaves. A good system helps them:
+
+- It shows what happens inside.
+- It works with normal tools for automation.
+- Any single machine can be switched off for repair.
+- Its behaviour is easy to predict: "If I do X, then Y happens."
+- It has good default settings, but an expert can change them.
+- It heals itself where that makes sense, but a person can take control.
+
+**Simplicity.** Some difficulty belongs to the problem itself. Tax rules are complicated, and no program can change that. Other difficulty was only added by the way we built the program. It is called **accidental complexity**, and we can remove it. 
+
+Our best tool is **abstraction**: hide the details behind a small, clean surface. SQL is an example. You ask "which orders are late?", and you never think about disks, other users or crashes. A good abstraction is also used in many places. If you improve it once, everybody profits. It is hard to find a good one, so it is worth some thought.
+
+Without such care, a system becomes what engineers call a **big ball of mud**: everything depends on everything, and each change breaks something far away. You can smell it early: the same thing has three different names, there are many special cases, and small tricks work around a problem that lives somewhere else. Such a system makes every plan late, and each change brings new bugs, because nobody sees all the hidden assumptions.
+
+**Evolvability.** Wishes, laws and platforms change. Simple systems with clean borders are much easier to change. Programmers know good habits for a few files of code: small steps, tests, regular cleaning up. We need the same for a whole system. For example: how do we move the social network above from "work when reading" to "work when writing", while people are using it?
+
+One more pair of words. **Functional requirements** say what a system does: "It saves an order." **Non-functional requirements** say how well it does it: secure, reliable, fast enough, legal, easy to change. The second list is often forgotten until it hurts.
 
 ### 2.4 How do we measure speed? The trouble with averages
 
@@ -177,6 +277,28 @@ fast │■■■■■■■■■■■■■■■■■■■■■■■■
 - A page that asks 100 services is slow for about 63% of the visitors.
 
 A rare problem becomes a normal problem. Lesson 0034 uses percentiles to make promises to users.
+
+**And slowness costs money.** Large shops have measured it: when the page needs only a tenth of a second longer, people already buy a little less. When it needs a full second longer, they are clearly less happy. So speed is not a luxury for engineers.
+
+**Three words that people mix up:**
+
+| Word | Meaning |
+| :--- | :--- |
+| Service time | How long the server really works on your request |
+| Latency | How long your request waits until somebody works on it |
+| Response time | What the user feels: working time, waiting time and the network together |
+
+For a job that works through a pile of data, another number matters more: **throughput**, the amount of work per second.
+
+**Response time is never one number.** Send the same request 100 times, and you get 100 different times. A network packet was lost, the program cleaned its memory, or a page had to come from the disk. That is why we look at the whole group of values.
+
+**Waiting in line is a large part of p99.** A server can only do a few things at once. A few slow requests hold up all the quick ones behind them, like one full trolley in front of you at the only open checkout. This is called **head-of-line blocking**. The server thinks: "Your request took 5 ms." But the user waited 2 seconds. So **measure on the side of the client too**.
+
+**The same trap waits in load tests.** A test program must send requests at a steady pace. If it waits for each answer before it sends the next request, the line never gets long. The test then looks much better than real life.
+
+**How far should you go?** p99.9 (one in 1,000) can be worth the effort, because some of the best customers are in there. Going further, to one in 10,000, is often too expensive. Those last cases mostly come from bad luck that you cannot control.
+
+⚠️ **Never calculate the average of percentiles.** Server A has a p99 of 100 ms and server B has a p99 of 900 ms. The p99 of both together is *not* 500 ms. Monitoring tools solve this by counting how many requests fall into each time range. Such a count is called a **histogram**. You can add up the histograms of many servers, and then read the percentile from the total.
 
 ---
 
@@ -232,9 +354,16 @@ These borders are soft today. Postgres can store JSON documents in a column, and
 **When is the shape checked?** This is another real difference.
 
 - **Schema-on-write**: the database checks the shape when you save. A wrong type is refused. Tables work like this.
-- **Schema-on-read**: the database saves anything. The program that reads must cope with different shapes. Documents often work like this.
+- **Schema-on-read**: the database saves anything. The program that reads must cope with different shapes. Documents often work like this. Suppose that one program writes `birthday` and another one expects `birth_date`. The database does not complain. The mistake appears weeks later, when somebody reads.
 
 It is wrong to say that document databases have "no schema". The schema has only moved into the heads of the programmers.
+
+Which of the two is better?
+
+- **Schema-on-write** is good when all records should look alike. The schema is also a document: it tells every colleague what the data means.
+- **Schema-on-read** is good when the records really are different, or when another company decides their shape and may change it tomorrow.
+
+Section 3.9 compares the models in more detail, and 3.11 shows more about graphs. You can read them later.
 
 👉 **Now try 6.6 and 6.7**, if you have already done 6.1 to 6.5.
 
@@ -249,7 +378,7 @@ A database index is the same: an extra, sorted structure that says where each ro
 1. **Space on the disk.** It is a second structure next to the table.
 2. **Slower writes.** Every new row must also be added to every index.
 
-So the rule is not "index everything". The rule is: **index what you search for often.**
+So the rule is not "index everything". The rule is: **index what you search for often.** The database cannot guess this for you, so you create most indexes yourself. You can add or remove one at any time. The rows stay the same. Only the speed changes.
 
 ### 3.3 Storage family 1: B-trees
 
@@ -375,7 +504,7 @@ Many companies therefore keep two systems. The shop uses Postgres. A copy of the
 
 ### 3.7 Describing data when it travels
 
-Data does not only sit on a disk. It is also sent from one program to another. Then it must become a row of bytes. This is called **encoding** (or serialisation). The way back is **decoding**.
+Data does not only sit on a disk. It is also sent from one program to another. Then it must become a row of bytes. This is called **encoding** (or serialisation). The way back is **decoding**. (In Lesson 0030 you will meet the word "serialisable". It means something completely different there.)
 
 | Format | A human can read it | Size | Shape is written down | Typical use |
 | :--- | :--- | :--- | :--- | :--- |
@@ -393,7 +522,7 @@ JSON:      {"customer_id":4242,"amount":250}        33 bytes
 Protobuf:  08 92 21 10 fa 01                          6 bytes
 ```
 
-**In words**: JSON writes the field names every time. Protobuf writes only a small number for each field. Both sides have the `.proto` file, which says "field 1 is `customer_id`".
+**In words**: JSON writes the field names every time. Protobuf writes only a small number for each field. Both sides have the `.proto` file, which says "field 1 is `customer_id`". For a few thousand records, the difference does not matter. For terabytes inside your own company, it matters a lot.
 
 ### 3.8 When the shape changes
 
@@ -402,7 +531,9 @@ You add a field `currency` to a payment. You release a new version of the app. D
 - New code reads data written by old code. There is no `currency` in it. If the new code can handle that, we call it **backward compatible**.
 - Old code reads data written by new code. There is an unknown field in it. If the old code ignores it calmly, we call it **forward compatible**.
 
-You need both during a rollout. Most accidents happen because people think only of the first.
+You need both during a rollout. With an app on a phone it takes even longer: some people install the update months later, or never.
+
+Most accidents happen because people think only of the first. It is the easier one: when you write the new code, you know what the old data looks like. The second must be prepared early, because old code cannot know what you will invent next year. It must have learned from the beginning to skip unknown things.
 
 | Change | Safe? | Why |
 | :--- | :--- | :--- |
@@ -412,6 +543,334 @@ You need both during a rollout. Most accidents happen because people think only 
 | Rename a field in JSON | ❌ | For everyone else, one field vanished and a new one appeared |
 | Rename a field in Protobuf, same number | ✅ on the wire | Only the number is sent. (Code and JSON output still change) |
 | Use an old Protobuf number again for something else | ❌ **Never** | Old data would be read with the wrong meaning |
+
+> 🔎 **From here to 3.16, everything goes deeper.** On the first read, skip it and continue with Section 4. The labs and exercises do not need it.
+
+### 3.9 More about tables and documents
+
+**Models are layers.** The programmer thinks in customers and orders. The program stores them as tables or documents. The database turns these into bytes. The hardware turns bytes into electric signals. Each layer hides the one below it, so different people can work on different layers. But each model makes some things easy and other things awkward. That is why the choice matters so much.
+
+**The mismatch.** Most programs work with **objects**: one customer object that contains its addresses. Tables want the same data in several flat pieces. Somebody must translate between the two. This is called the **object-relational mismatch**, or impedance mismatch. A helper library called an **ORM** (object-relational mapper) writes most of the translation. It cannot hide the difference completely.
+
+**Look at the relationships.** This is the best way to choose:
+
+| Relationship | Example | Fits well |
+| :--- | :--- | :--- |
+| One-to-many | One customer has several addresses. It looks like a tree | A document |
+| Many-to-one | Many customers live in one city | Tables, with a join |
+| Many-to-many | Customers write reviews of shops, and shops have many customers | Tables; if there are very many such links, a graph |
+
+**Number or text?** You can write "Bergen" into every customer, or you can write the number 12 and keep one list of cities. The number means nothing to people, so it never has to change. The name lives in one place. So it is always spelled the same, it is quick to correct, it can be translated, and two cities with the same name do not get mixed up.
+
+The list can also know more than the word does. If it says that Bergen lies in Norway, a search for customers in Norway finds them too. 
+
+This is the main idea of **normalisation**: store each fact once. The opposite, **denormalisation**, copies the fact on purpose, to make reading faster. Then somebody must keep all copies equal.
+
+A table row that points to another table contains a **foreign key**. A document that points to another document contains a **document reference**. Both are a number that is looked up when somebody reads.
+
+**When the database cannot join.** Many document databases are weak at joins. Then your own code must ask several times and put the answers together. This is slower, and it moves the difficulty into your program. (Only a short list that seldom changes, such as the countries, is easy: keep it in the memory of the program.)
+
+Also expect this: **data becomes more connected over time.** Today a school is only a word in a CV. Next year the school has its own page and logo, and the word must become a link.
+
+**Everything in one place (locality).** A document lies on the disk in one piece. That is fast when you need the whole document. It is wasteful when you need one small field of a large document. Many changes also write the whole document again. So keep documents small, and do not nest them too deeply.
+
+You can link to a whole document, but not to a piece inside it. You can only say "the second address in document 7". Tables can do something similar: some databases can store the orders of a customer directly next to the customer.
+
+**Cutting a document into tables** is called **shredding**. If your data really is one tree that you always load as a whole, shredding only makes the code complicated.
+
+**Changing the shape.** With documents, new code writes the new shape, and reading code must handle both shapes. With tables, you run a **migration**: `ALTER TABLE` adds a column. Adding a column is usually very quick, because the old rows stay as they are on the disk. The database shows an empty value for them. Filling it for millions of old rows is the slow part, because each row must be written again. You can also leave the old rows empty and fill the value when somebody reads it.
+
+> #### 🔎 Going deeper (optional, skip on first read): why did tables win?
+>
+> - Around 1970, there were databases that stored data as **trees**. They had the same trouble as documents today: connections between trees were awkward.
+> - Another design, the **network model**, let each record point to many others. To find a record, the programmer had to follow the pointers by hand, along a so-called **access path**. A new question often meant rewriting the program.
+> - The relational model put all data openly into tables. A part of the database called the **query optimizer** finds the best path by itself. (It is the *planner* from the picture in Section 1.) Add an index, and old questions become faster without any change in the program. Building an optimizer is hard, but it has to be built only once.
+> - Later came object databases and XML databases. Each one was called the future, and none replaced tables.
+> - **NoSQL** became popular around 2009. Today people read it as "not only SQL". The reasons were: very large data, very many writes, free software, special questions, and the wish for flexible shapes.
+> - The result is not one winner. Large companies use several kinds of databases next to each other. This is called **polyglot persistence**. And the kinds grow together: tables learned JSON, and document databases learned joins.
+> - Some data needs its own special tools. Examples are the search for similar DNA, the data of large physics experiments, and the search in text.
+
+### 3.10 Say what you want, not how to get it
+
+There are two ways to order food.
+
+- "Go to the kitchen, open the second drawer, take the knife, cut the bread..." This is **imperative**: a list of steps.
+- "One cheese sandwich, please." This is **declarative**: you describe the result.
+
+SQL is declarative. You write *which* rows you want. (Each product speaks its own small dialect of SQL. The common questions look the same everywhere, but special functions differ. So do not expect that a program for MySQL runs on Postgres without changes.) The query optimizer decides which index to use, and what comes first. This has three advantages:
+
+1. The question is shorter and easier to read.
+2. The database can become faster in the next version, and your question stays the same.
+3. The database may split the work over many processors or machines, because you did not demand a fixed order of steps.
+
+The other side of this freedom: SQL promises **no order of the rows**, unless you write `ORDER BY`. The rows may come in the same order for a year, and in another one after a clean-up.
+
+You have met this idea before. A Kubernetes manifest says "three copies", and Kubernetes finds the way. The style rules of a web page (CSS) work like this too: "the chosen menu item is blue". When another item is chosen, the first one loses its colour by itself. Nobody has to write the step "take the blue away". That is a fourth advantage: a description stays true, and a list of steps is done only once.
+
+There is a way between the two, called **MapReduce** (Lesson 0031). You write two small functions, and the system decides where and how often to run them. This only works if the functions are **pure**: they use only their input, and they change nothing else. Then the system can run them anywhere, and repeat them after a crash. But two functions are harder to write than one question. So many NoSQL systems later added a declarative language of their own. It often looks like SQL in new clothes.
+
+### 3.11 More about graphs
+
+In a **property graph**, both nodes and edges carry information:
+
+- A **node** has a number, some properties (`name: Lena`), and lines that go in and out.
+- An **edge** has a number, a start, an end, a **label** such as `LIVES_IN`, and its own properties.
+
+Every node may be connected to every other node. So one graph can hold people, cities, events and companies together. New kinds of things can be added at any time. No schema says what may be connected with what. This is good for untidy facts: one country has states, another has regions, and for one person you know the city, for another only the country. You can follow the lines forwards and backwards.
+
+You do not always need a special product for this. A graph also fits into two normal tables: one for the points and one for the lines. Each line stores where it starts and where it ends. Put an index on both columns, and you can follow the lines quickly in both directions.
+
+**Cypher** is a language for such graphs. It draws the pattern that you are looking for:
+
+```text
+(person) -[:LIVES_IN]-> () -[:WITHIN*0..]-> (place {name: 'Europe'})
+```
+
+**In words**: find a person who lives somewhere. From there, follow `WITHIN` lines, zero or more times, until you reach Europe. The street is in a city, the city is in a country, the country is in Europe. You do not know in advance how many steps you need. The database decides where to begin. It may start with all people, or it may start with Europe and walk backwards, whichever is shorter.
+
+The unknown number of steps is the hard part in normal SQL, because there you must write down each join. SQL can do it with `WITH RECURSIVE`, as in the lab, but the text becomes much longer.
+
+> #### 🔎 Going deeper (optional, skip on first read): triples and rules
+>
+> - A **triple store** writes everything as short sentences with three parts: subject, predicate, object. For example `(Lena, lives in, Oslo)` or `(Lena, age, 33)`. If the object is another thing, the sentence is an edge. If the object is a plain value, it is a property. So this is a graph in other words.
+> - **RDF** is a standard for such sentences, made for sharing data between websites. This dream was called the **semantic web**: pages that computers can read as well as people. It never became big, but triples are still a useful way to store connected data. In RDF, names are written as long web-like addresses. So your word "within" cannot be confused with another company's "within". **SPARQL** is the language for asking questions about RDF.
+> - **Datalog** is older, and many later languages took ideas from it. You define small **rules** that create new facts: "A is inside C, if A is inside B and B is inside C." Rules can use other rules, and also themselves. So you build a complicated question from small, reusable pieces. This is too much for a quick question, and very strong for complicated data.
+> - Graph databases are not the old network model again. You can jump directly to any node, there is no fixed plan of what may connect to what, and you can ask in a declarative language.
+
+### 3.12 More about storage engines
+
+**The simplest database in the world** is a text file. To save, you write a line at the end. To read, you look for the last line with your key. Writing is as fast as it can be. Reading gets slower with every new line, because you must look at all of them. Such a file, where you only add at the end, is called a **log**. This word does not only mean "messages of a program". The WAL is a log, and Lesson 0031 uses logs too.
+
+Every storage engine is an answer to the question: how do we find things in there again?
+
+**Answer 1: a hash index.** Keep a list in memory that says for each key: "the newest value starts at byte 6,400". Reading needs one jump. This is excellent when a few keys change very often, for example counters. It has two limits. All keys must fit into memory. And you cannot ask for a range, such as "all keys from A to C", because the list has no order.
+
+What happens after a restart? The list was only in memory, so it is gone. The database could read all files again, but that takes long. So it saves a copy of the list to the disk from time to time.
+
+**Answer 2: sorted files.** This is the LSM-tree from section 3.4. Here is why sorting helps so much:
+
+1. **Merging is easy.** Read two sorted files side by side and always take the smaller key. This works even when the files are larger than the memory. If a key is in both files, the newer file wins.
+2. **A small index is enough.** You are looking for "handle". You know where "hand" and "happy" begin. So you jump to "hand", and read a little further. Memory needs only one key for every few kilobytes.
+3. **Blocks can be compressed** before they are written.
+
+The sorted file is called an **SSTable** (Sorted String Table). The sorted list in memory is the **memtable**. If the power goes out, the memtable is gone, so each write also goes into a small log. When the memtable has become a file on the disk, that log can be thrown away. Range questions work, because the keys are in order.
+
+**Why is "only add, never change" so fast and so safe?** Disks are much faster when they write one long piece than when they jump around. This is true for SSDs too. A crash cannot leave a value that is half old and half new, because old files are never touched.
+
+Readers never meet a file that is just changing. Even during a merge, they go on using the old files. When the new file is complete, the database switches over and deletes the old ones. Often only one worker writes, and many can read at the same time. Merging also leaves no holes in the files. A **checksum**, a short control number for each record, shows whether a record was written only halfway.
+
+**Answer 3: a B-tree** changes pages in place. Sometimes one change touches several pages, for example when a full page is split and the page above must learn about it. A crash in the middle would leave a broken tree. That is why the B-tree needs the WAL. It must also protect its pages with very short locks, called **latches**, when several workers use the tree at the same time.
+
+**Which one is better?** Here is a fair comparison:
+
+| | B-tree | LSM-tree |
+| :--- | :--- | :--- |
+| Usual strength | Reads | Writes, because it writes long pieces |
+| Speed of the slowest requests | Steadier | Merging can disturb a request at a bad moment. You see it in p99 |
+| Where is a key? | In exactly one place. This makes locks for transactions easier | Perhaps in several files |
+| Data is written several times | Into the log and into the page | Into the log, and again at each merge |
+
+These are only tendencies. The honest answer is: **test with your own kind of work.**
+
+**Primary and secondary indexes.** The primary key names exactly one row. A **secondary index** is any other index, for example on `customer_id`. There, one value can belong to many rows. Secondary indexes are important for joins.
+
+**Where is the row itself?** An index can point to a row that lives elsewhere, in the heap. Then the row exists once, however many indexes there are. If the row grows and must move to a new place, the database updates the indexes, or it leaves a note at the old place: "moved to there".
+
+Or the index contains the whole row (a **clustered index**). That saves one jump. In MySQL, the other indexes then store the primary key instead of a place on the disk. So a long primary key makes every index larger. In between is the **covering index**: it carries a few extra columns, so that some questions never need the row at all. Every copied column makes reads faster, and costs space and slower writes.
+
+> #### 🔎 Going deeper (optional, skip on first read): special indexes and memory
+>
+> - **Copy instead of overwrite.** Some B-trees write a changed page to a new place, and then change the pointer to it. A reader who still uses the old page is not disturbed.
+> - **Other B-tree tricks.** Pages in the middle store only a short form of each key, so that more signposts fit. Neighbouring pages point to each other, so that a range can be read without going up again. The database tries to keep neighbours close together on the disk.
+> - **Two dimensions at once.** "All restaurants inside this rectangle on the map" needs latitude *and* longitude. A normal index can only narrow down one of them. A **spatial index**, such as an R-tree, handles both together. (Another trick mixes the two numbers into one, so that a normal index can be used.) The same idea works for colours, or for date and temperature.
+> - **Full-text search.** A search engine such as Elasticsearch keeps, for each word, the list of all documents that contain it. This is called an **inverted index**. It also finds words with a typing mistake. It counts how many letters must change. This number is called the **edit distance**.
+> - **Databases in memory.** Memory became cheap, and many data sets are small. So some databases keep everything in memory. Memcached forgets everything after a restart, which is fine for a cache. Others save a log, write a picture of the data to the disk from time to time, or keep a copy on another machine.
+>
+>   Why are they faster? Not because they avoid *reading* the disk. A normal database also finds most pages in memory. They are faster because they do not have to translate their data into a form that fits on a disk. They can also offer special structures easily. Redis, for example, has sets and queues.
+>
+>   After a restart, the data must be loaded again. And look at the settings: Redis usually writes to the disk a moment *later*, so a crash can cost you the last second. Some of these databases can also move records that nobody has used for a long time to the disk, so that the data may be larger than the memory.
+
+### 3.13 More about reports: the data warehouse
+
+A large company has many shop-like systems: the website, the checkout, the stock, the staff. Nobody wants an analyst to run a heavy question on them in the middle of the day. So the data is copied into a **data warehouse**. The three steps have a name, **ETL**:
+
+1. **Extract**: take the data out of the source systems, once a day or all the time.
+2. **Transform**: clean it, and bring it into a shape that is good for questions.
+3. **Load**: put it into the warehouse.
+
+A small company often does not need a warehouse. Its data fits into one normal database, or even into a spreadsheet.
+
+There is one more difference between the two worlds. The shop database shows the **state now**. The warehouse keeps the **history**: everything that ever happened. Reports from it help the managers to decide. Companies call this **business intelligence**.
+
+From the outside, the two look alike, because you ask both of them in SQL. Inside, they are built very differently. Some products offer both under one name, but even they usually contain two engines.
+
+**The star schema.** Most warehouses arrange their tables in the same way. In the middle is one huge **fact table**. Each row is one event: "this product was sold at this time". Around it are smaller **dimension tables**. They answer who, what, where, when and why.
+
+```text
+              products
+                 │
+  customers ── SALES ── shops        SALES = fact table, billions of rows
+                 │                   the others = dimension tables, small
+               dates
+```
+
+**In words**: a row in SALES holds a few numbers, such as the price, and the IDs of the customer, the product, the shop and the date. Drawn on paper, it looks like a star. Even the date can have its own table, because then it can say "this day was a public holiday". If a dimension is split again, for example products into brands and categories, the star becomes a **snowflake**. Analysts often prefer the star, because it needs fewer joins.
+
+Store each event by itself, not only sums. Then you can still answer questions that nobody has thought of yet.
+
+> #### 🔎 Going deeper (optional, skip on first read): why column stores are so fast
+>
+> - **Wide tables, narrow questions.** Fact tables often have more than 100 columns. A report uses four or five.
+> - **Same order everywhere.** All column files keep the rows in the same order. So entry 23 of every file together makes row 23.
+> - **Bitmaps.** A column has only a few different values, for example three countries. Then store one line of zeros and ones per country: "is row 1 Norway? is row 2 Norway?". Long runs of the same digit shrink to "500 zeros, 3 ones". This is called **run-length encoding**. A question such as "Norway or Italy" becomes one very fast operation on two bit lines. "Norway *and* paid" works too, with one line from each column, because the rows have the same order everywhere.
+> - **The processor is happy too.** It can run through a small packed block of one column in a tight loop, without asking the main memory again and again. This is called **vectorised processing**.
+> - **Sorting.** The rows can be sorted, for example by date and then by product. A question about last month then reads only a small part. The first sort column also compresses extremely well. The later ones do so less and less. You always sort whole rows, never one column alone. Otherwise nobody knows which values belong together.
+> - **Several sort orders.** You need copies for safety anyway. Some warehouses sort each copy in a different way, and use the best copy for each question.
+> - **Writing** is the weak side. The columns are sorted and packed tightly, so nobody can squeeze a row into the middle without writing all column files again. So writing uses the LSM idea: collect new rows in memory, then write them in one large piece. A question looks at both places.
+> - **Results that are kept ready.** A normal **view** is only a saved question. A **materialised view** is a saved *answer*, stored on the disk. It is fast to read, but it must be updated when the data changes. A **data cube** is a grid of ready-made sums, for example by day and by product. It is very fast, but it can only answer questions about its own dimensions. So keep the raw data as well.
+
+**Different bottlenecks.** A shop database mostly waits for the disk to *jump* to the right place, so indexes help. A warehouse mostly waits for the *flood* of data from the disk, so storing the data in little space helps.
+
+### 3.14 More about formats, and how they grow
+
+Inside a program, data is a web of connected objects in memory. Outside, it must be one line of bytes. So every program translates in both directions. (Encoding is not **encryption**. Encoding changes the form. Encryption hides the content.)
+
+**Formats that belong to one programming language.** Java, Python and others can save their objects with one command. It is tempting, but avoid it for anything that lives longer than a moment:
+
+- Other languages cannot read the data.
+- ⚠️ It is dangerous. When a program decodes such data, the data may tell it to create any kind of object. An attacker can use this to run their own code.
+- Old and new versions often do not understand each other.
+- It is often slow and large.
+
+**JSON, XML and CSV** can be read by people and by every language. That is worth a lot, above all between companies, because agreeing on *any* format is the hardest part. But know their weak points:
+
+- **Numbers are vague.** In CSV and XML, nobody can see whether `42` is a number or a text. JSON does not say how exact a number is. Very large whole numbers (above about 9 quadrillion) become slightly wrong in JavaScript. So send very large IDs as text.
+- **Raw bytes**, such as a picture, do not fit. People first turn them into text with **Base64**. This makes them about a third larger.
+- **CSV has no schema.** And what if a value contains a comma? There are rules, but not every program follows them.
+- Schemas exist for XML and JSON, but many teams do not use them.
+
+There are also binary forms of JSON. They save only a little, because they still carry every field name.
+
+**Binary formats with a schema.** Protobuf and **Thrift** work in the same way: each field has a number, called a **tag**. A small number also takes fewer bytes than a large one. An empty field is left out completely. From the schema, a tool generates program code for reading and writing. The rules for changes follow from the tags:
+
+1. A new field gets a new number. Old code meets an unknown number and skips it.
+2. A new field must be optional or have a default. Old data does not contain it.
+3. You may remove only optional fields, and you may never use the number again.
+4. You may change the name, but never the number.
+5. Changing the type is risky. If a small number type becomes a large one, new code can read the old values. But old code may cut off large new values.
+6. In Protobuf, a single value may become a list (`repeated`), because a list is only the same number several times. Old code then sees only the last value.
+
+(Today's version, proto3, has no `required` fields any more, because rule 2 was broken too often.)
+
+**Avro** goes another way: it has no numbers and no names in the data at all, only the values, one after the other. So how can anybody read it? The reader needs the schema of the **writer**, that is the exact version that was used when the data was written. 
+
+The reader also has its own schema. Avro lays both next to each other and matches the fields by **name**. A field that the reader does not know is ignored. A field that is missing gets its default value. So the rule is: **only add or remove fields that have a default value.** Two more details: a field may be empty (`null`) only if the schema says so, which prevents mistakes. And if you rename a field, the reader's schema can list the old name as an **alias**.
+
+Where does the reader get the writer's schema?
+
+| Situation | Answer |
+| :--- | :--- |
+| One large file with millions of rows | The schema stands once at the beginning of the file |
+| Single records in a database or a stream | Each record begins with a small version number. A list of all versions is kept in a **schema registry** |
+| Two programs with an open connection | They agree on a version when they connect |
+
+A schema registry is useful anyway. It is documentation that is always true. And it can check, *before* the release, whether a change is compatible.
+
+Avro is comfortable when schemas are made automatically. For example, you can copy every table of a database into files, and make the schema from the column names. With Protobuf, somebody would have to look after the tag numbers. An Avro file also carries its schema with it. So you can open it and look inside, without making program code first.
+
+**Is a schema a chain or a help?** You keep the freedom to change, as with JSON. In addition you get small data, true documentation, a check before the release, and help from your programming tools. The price is that you need a tool to look at the data.
+
+The idea is old, and you use it every day. The TLS certificates of a website are written in such a format, with tags, from the 1980s (**ASN.1**). And most databases speak their own binary language on the network. A small library in your program, the **driver**, translates it.
+
+### 3.15 Three ways in which data travels
+
+Somebody encodes, somebody decodes. Who are they?
+
+**1. Through a database.** One program writes, and another one reads later. Perhaps it is the same program, next year. Saving is like **sending a message to your future self**. Three things follow:
+
+- New code must read old data, because **data lives longer than code**. You replace a program in five minutes. A row from five years ago is still there in its old form.
+- Old code must cope with new data during a rolling update.
+- ⚠️ There is a hidden trap. Old code reads a row with a new field that it does not know. It changes something else and writes the row back. If it is careless, **the new field is gone**. Old code must keep unknown fields as they are.
+
+A copy for a backup or a warehouse is written in one go. So use the newest shape for all of it. This is also a good moment for a column format such as **Parquet**.
+
+**2. Through a service.** A client asks, and a server answers. A server can be a client of the next server. In a company with **microservices**, each team can release its own service at any time. So old and new versions always run side by side, and the messages between them must be compatible.
+
+- **REST** is a style that uses the web as it is: an address for each thing, and the normal web methods (Lesson 0017). It is easy to try with a browser or `curl`, and every language and proxy understands it. That is why most public interfaces use it. A REST interface can be described in a file with the **OpenAPI** format (earlier called Swagger).
+- **SOAP** is an older standard with XML and very many extra rules. You need special tools for it. It still lives in some large companies.
+- **RPC** (Remote Procedure Call) tries to make a call to another machine look like a call inside your own program. gRPC is a modern example. It is fast, and good inside one company. It can also send a stream of many messages in one call.
+
+But a call over the network is **not** like a call inside the program, and pretending otherwise causes trouble:
+
+| Inside the program | Over the network |
+| :--- | :--- |
+| Works or fails, depending on you | Can also fail because of the network or the other side |
+| Always ends with a result or an error | Can end with "I do not know" (Lesson 0030) |
+| No need to repeat | A repeat may do the work twice |
+| Always about equally fast | Sometimes a millisecond, sometimes many seconds |
+| Large objects cost nothing to pass on | Everything must be encoded and sent |
+| One language | Both sides may have different types of numbers and texts |
+
+Good modern tools show these differences instead of hiding them. Many give your program a **future** (also called a promise). It is like a ticket at a bakery: "your answer will come, or a failure will come". With several tickets you can ask three services at the same time and put the answers together. Many tools also find the address of the other service for you. This is **service discovery** (Lesson 0009).
+
+*How do versions change here?* Inside your company, you can usually update the servers first and the clients afterwards. Then new servers must understand old questions, and old clients must understand new answers. So it is usually safe to add an optional field to the question, or a new field to the answer.
+
+With other companies it is harder, because you cannot force them to update. You may have to offer an old version for years. Often, two versions run side by side, for example `/v1/` and `/v2/` in the address, or a version in a header. Or the server remembers for each customer which version they chose. There is no single agreed way.
+
+**3. Through messages.** The sender gives the message to a broker, which keeps it until the receiver is ready. Lesson 0031 is about this. The rule stays the same: if the format is compatible in both directions, you can release senders and receivers in any order. A program that reads a message and passes it on must also keep the fields that it does not know.
+
+> #### 🔎 Going deeper (optional, skip on first read)
+>
+> The **actor model** builds a whole program from small units called **actors**. Each one has its own private data, and works on one message at a time. So it needs no locks. Actors on different machines talk in the same way as actors on one machine. This fits better than RPC, because actors always expect that a message can get lost. The rule about old and new versions applies here too. Examples are Erlang, Akka and Orleans.
+
+### 3.16 Which data store for which need?
+
+You start a new program. Dozens of products promise to keep your data. How do you choose?
+
+**Do not build your own.** Some programs begin by saving their data in a file of their own format. It works on the first day. Then somebody asks a question that the format cannot answer. Then a field is missing. Then two people save at the same moment, and one change is lost. Step by step, you write a bad database. A finished product has solved all this already.
+
+**Begin with a relational database.** It protects your data with types, rules and transactions. It answers questions that nobody has thought of yet. And it is old. For data, old is good: a database needs many years until its worst faults are found and repaired. With a very new product, *you* are the one who finds them. So a boring choice is often the best one.
+
+**Add another store only for a need that you really have.** Each one must be learned, watched, updated and backed up.
+
+| Your need | Fits well |
+| :--- | :--- |
+| The main data of the company: customers, orders, money | A relational database |
+| The same answer is needed very often | A cache, such as Redis, Valkey or Memcached |
+| Pictures, films, documents | An object store, with a CDN in front |
+| Data of uneven shape, or search in text | A document store or a search engine |
+| Sums over millions of rows, measurements over time | A column store (3.6) |
+| Work that can be done later | A message queue (Lesson 0031) |
+| Many programs want to hear about each event | An event log (Lesson 0031) |
+
+**How a cache works.** The most common way is called **cache-aside**. The program asks the cache first. If the answer is there, it is a **hit**. If not, it is a **miss**: the program asks the database, and puts the answer into the cache for next time. Another way is **write-through**. Each change goes into the cache and the database together. The cache is fresher, but writing takes longer. In both cases, the difficult question is the same: when is the saved answer too old?
+
+A shared cache on its own server helps when you have many copies of a program. They all see the same answers, and a restart of the program does not empty it. Lesson 0032 gives more rules for caches.
+
+**Files do not belong in the database.** You could save a picture in a table. But then the database grows quickly, each backup takes longer, and the pictures push useful rows out of its memory. So keep the file somewhere else, and store only its name in the table.
+
+That other place could be a file server. But then you must care for free space, access rights and a second server for the bad day. An **object store** does this for you. You give it a file and a name, and it gives you an address. It has no real folders, and you replace a file as a whole. Amazon S3 is the famous one, and MinIO speaks the same language.
+
+**A CDN brings files closer to people.** A CDN (content delivery network) keeps copies on servers around the world. The visitor gets the file from a place nearby. This is faster, and your own servers have less work. A CDN also absorbs many attacks, and some can run small pieces of code. It is good for content that is the same for everybody. It is dangerous for personal pages: a wrong setting could show one customer the page of another.
+
+Three headers (Lesson 0017) decide how this works:
+
+- `Content-Type` says what the file is. If it is wrong, the browser may offer a download instead of showing the page.
+- `Cache-Control` says how long a copy may be used, for example `max-age=3600` for one hour.
+- `ETag` is a fingerprint of the content. The browser asks: "Do you still have this version?" If yes, the server answers `304`, and the file is not sent again.
+
+Allow access to the store only through the CDN. Otherwise people can go around it, together with its protection and its limits.
+
+**When one relational database is not enough.** First make the machine bigger. Then add read copies (Lesson 0029). Very many companies never need more. After that come two families:
+
+- **NoSQL** databases spread data over many machines, and usually give up joins or some of the transactions.
+- **NewSQL** databases try to keep SQL and transactions *and* spread the data. Examples are CockroachDB and Google Spanner.
+
+Both families are younger, and a system of many machines has more ways to fail. Choose them when you have the need *and* people who can look after them.
+
+**Will it still exist in ten years?** Your data will. A product from a small company may disappear, change its price or change its licence. Things that have already lived for thirty years will probably live some more. So look at the age of a product, the number of its users, and how you would get your data out again.
+
+**The program should use a small login, too.** Do not let `shop-api` work as the administrator of the database. Give it a user that may only read and write its own tables (Lesson 0037).
 
 ---
 
@@ -625,7 +1084,7 @@ You need Docker. The timings below are examples. Your laptop will be faster or s
      (1, '{"name": "T-shirt", "size": "M", "color": "blue"}'),
      (2, '{"name": "Kettle", "litres": 1.7, "color": "blue"}');
    ```
-   `jsonb` stores JSON in a form that the database can search.
+   `jsonb` stores JSON in a form that the database can search. (If you save JSON in a normal `text` column, the database sees only one long text. It cannot search inside.)
 2. Search inside the documents:
    ```sql
    SELECT id, data->>'name' AS name FROM products WHERE data @> '{"color": "blue"}';
@@ -938,6 +1397,11 @@ Measure the price of an index. Use the `payments` table from the lab, in `psql`,
 | WAL | Diary first, tables later |
 | Row / column store | One order fast / one sum fast |
 | Expand and contract | Add the new, move, then remove the old |
+| Work at write time or read time | An index, a cache or a ready-made list moves work from reading to writing |
+| Declarative | Say what you want, and let the system find the way |
+| Star schema | One big table of events, small tables around it |
+| Unknown fields | Old code must keep them when it writes data back |
+| Data lives longer than code | Old rows stay in their old shape for years |
 
 ---
 
@@ -1094,3 +1558,4 @@ Go to **Lesson 0029: Replication and Partitioning**. So far everything was on on
   - Chapter 3 "Storage and Retrieval"
   - Chapter 4 "Encoding and Evolution"
 - PostgreSQL documentation, "Using EXPLAIN" and "Reliability and the Write-Ahead Log": `https://www.postgresql.org/docs/current/`
+- Yevgeniy Brikman, *Fundamentals of DevOps and Software Delivery*, Part 9 "How to Store Data"

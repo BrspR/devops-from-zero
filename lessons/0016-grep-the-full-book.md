@@ -699,16 +699,6 @@ grep -E '"status":5[0-9]{2}' app.log
 | `-a` | Treat a binary file (or file with stray NUL bytes) as text | Fix `"binary file matches"` warning |
 | `zgrep` | Wrapper that decompresses `.gz` files on the fly | Search rotated logs: `zgrep error /var/log/syslog.2.gz` |
 
-### 🔎 Going deeper (optional, skip on first read): rare but useful
-
-* `grep -F '[::]:443' nginx.conf`: the brackets are plain text here. Without `-F`, brackets mean "one of these characters".
-* `grep -e '-n' script.sh`: the pattern begins with a dash. `-e` says "the next thing is the pattern, not a switch".
-* `grep -x 'mart-banking' list.txt`: the whole line must be exactly this.
-* `grep -m 1 -n ERROR huge.log`: stop after the first match. This saves time with huge files.
-* `zgrep -i 'out of memory' /var/log/syslog.2.gz`: search in a compressed file without unpacking it.
-* `grep -a ERROR weird.log`: treat the file as text, even if it contains strange bytes.
-* `grep -rs listen /etc/nginx/`: do not print "permission denied" messages.
-
 ---
 
 ## 7. Reading the Output, Line by Line
@@ -1016,34 +1006,12 @@ kubectl get nodes --show-labels 2>&1 | tr ',' '\n' | grep -vE 'beta.kubernetes|k
    k describe no knode-02 | grep -A 12 Labels:
    ```
 
-### 9a.6 Mapping JavaScript Functions in a Single HTML File
-**AI command (for reading, not typing):**
-```bash
-grep -nE "^\s*(function |var [A-Za-z_]+ = function|const [A-Za-z_]+ = function|// ={3,}|// --)" builder.html | sed -n '1,120p'
-```
-**What each piece does:**
-
-1. Complex regex matching 5 styles of JS declarations/comments.
-2. Pipe into `sed -n '1,120p'` to slice lines 1–120.
-
-**Human version:**
-```bash
-grep -n function builder.html
-```
-**What to look for**: Line numbers of function definitions so you can jump there in your editor.
-
----
-
----
-
 ### Advanced (optional) — Counting Unique Status Codes
 Normally, `grep -o '"status":[0-9]*' banking.log` prints a short list you can scan with your eyes. Only when you have **10,000+ lines** and need exact totals per HTTP status code, an extra `sort` and `uniq -c` helps:
 ```bash
 k logs deploy/mart-banking -n mart-app --tail 10000 | grep -o '"status":[0-9]*' | sort | uniq -c
 ```
 Why the plain human version is usually enough: during a live incident, seeing the 5 recent `"status":500` lines with `-A 3` context tells you *why* it failed faster than counting how many 200s occurred.
-
----
 
 ---
 

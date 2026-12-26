@@ -12,7 +12,7 @@
 - Rename things in your code without destroying the real ones.
 - Keep passwords out of your files, and explain what `sensitive` does not do.
 - Test Terraform code with free tools.
-- Describe how a team changes infrastructure safely.
+- Describe how a team changes infrastructure safely, and how to bring this way of working into a company.
 - Explain when to use Terraform, OpenTofu, Ansible, Helm or ArgoCD.
 
 **Read these lessons first:**
@@ -26,7 +26,7 @@
 | :--- | :--- | :--- |
 | First | Sections 1, 2, and 3.1 to 3.3 | 6.1 to 6.3: loops |
 | Second | 3.4 and 3.5 | 6.4 and 6.5: replacing, and secrets |
-| Third | 3.6 | 6.6: a test |
+| Third | 3.6 to 3.9 | 6.6: a test |
 | Fourth | Sections 4, 5 and 7 to 9 | The exercises |
 
 **New words in this lesson**
@@ -41,9 +41,13 @@
 | Condition | A question with the answer true or false |
 | Lifecycle | Rules about how a resource is created, replaced or deleted |
 | Zero downtime | Users notice nothing while you change something |
-| Refactoring | Tidying code without changing what it does |
+| Refactoring | Tidying code without changing what it does. In Terraform even a new name can change the real world, so read the plan |
+| Role | A set of rights that a person or machine can use for a limited time |
+| Tag | A label on a cloud resource, such as its owner |
 | Secret | A value that must stay private: a password, a token, a private key |
 | Static check | A test that only reads the code and creates nothing |
+| Sandbox | A separate place for trying things, far away from customers |
+| Policy as code | Company rules written so that a machine can check them |
 | Pull request (PR) | A request to colleagues: "Please review my change before it is merged" |
 
 ---
@@ -70,6 +74,8 @@ resource "local_file" "page" {
 ```
 
 In plain English: "For each word in this group, make a file with that name." Two words, two files, one block of code.
+
+Why does this need its own lesson? A Terraform file describes a *result*, not steps. That makes most things easier. But some things are naturally steps: "repeat this ten times", "only if", "first the new one, then remove the old one". Terraform has special words for them, and each word has a small trap.
 
 ---
 
@@ -168,6 +174,12 @@ resource "local_file" "debug" {
 
 `count = 1` means "make it". `count = 0` means "do not make it".
 
+For "either this or that", write two resources with opposite conditions. One has `var.big ? 1 : 0`, and the other has `var.big ? 0 : 1`. Exactly one of them exists.
+
+`for_each` can be a switch too: an empty map or set means "make nothing". You can also filter a map first, so that only some items become real things. For a plain on/off switch, `count` is easier to read.
+
+One more small word helps with optional settings: `null`. It means "behave as if I had not written this line". So `memory = var.big ? 2048 : null` sets the memory, or leaves the normal value.
+
 👉 **Now try 6.2 and 6.3.**
 
 ### 3.4 Lifecycle: rules for change
@@ -184,6 +196,10 @@ new ░░░░░░░░░░░░█████                 new ░�
 ```
 
 **In words**: on the left, the old one ends before the new one starts, so users see an error. On the right, the new one starts first, and only then the old one is removed.
+
+There is a second reason for the new order. Often another thing *points at* the old one, for example a group of servers points at its template. Many systems refuse to delete something that is still in use. With "new one first", Terraform makes the new one, moves the pointer, and can then delete the old one.
+
+You can also do this by hand in two calm steps. Add the new thing and apply. Move the users over. Then remove the old thing and apply again. This takes longer, but you can stop and look between the steps.
 
 | Rule | What it does |
 | :--- | :--- |
@@ -210,6 +226,15 @@ flowchart LR
 
 👉 **Now try 6.5.**
 
+Why is a password in git so bad? Think of a house key that is copied with every photo of the house.
+
+- Everybody who can read the repository has it.
+- Every laptop, build machine and backup that ever copied the repository has it too. Every program on those computers could read it.
+- Nobody can say who looked at it.
+- You cannot take it back. Deleting the line does not help, because git remembers. You must change the password.
+
+Lesson 0037 explains where passwords and keys should live instead, for people, programs and customers.
+
 ### 3.6 How a team works
 
 ```text
@@ -221,6 +246,118 @@ branch ─► change ─► checks + plan ─► pull request ─► review ─�
 **In words**: you change the code on a branch. A machine checks it and prints the plan. A colleague reads both. After the merge, one trusted place runs the apply. Nobody applies to production from a laptop.
 
 👉 **Now try 6.6.** You will write one of these automatic checks.
+
+### 3.7 Going from one version to the next without a gap (read along)
+
+Lesson 0025 (Section 3.6) described a group of servers behind a load balancer. How do you bring a new version to such a group?
+
+The first surprise: changing the template does nothing to the servers that already run. The template is a recipe. A new recipe does not change yesterday's bread. Only *new* servers use it.
+
+There is a well-known trick with the tools of this lesson:
+
+1. The name of the group contains the name of the template. A new template gives a new name, so the whole group must be replaced.
+2. `create_before_destroy` starts the new group first.
+3. A setting tells Terraform to wait until enough new servers are healthy.
+4. Only then is the old group removed.
+
+If the new version never becomes healthy, the apply stops with an error, and the old group keeps serving customers. For a while both versions answer. So version 1 and version 2 must understand the same database and the same messages (Lesson 0013).
+
+The trick has weak points. The new group starts with the *minimum* number of servers, even if ten were needed a minute ago. And you are building a careful release out of small pieces that were not made for it. Terraform itself has no built-in way to move traffic slowly from old to new.
+
+So prefer the release method of the platform. AWS groups have **instance refresh**, which replaces servers a few at a time. If the new servers do not become healthy, it can go back to the old version by itself, when you switch this on. Kubernetes Deployments have the rolling update (Lesson 0007). You tell Terraform *that* you want it, and the platform does the steps.
+
+One thing surprises many people. With instance refresh, `terraform apply` may be finished after a few seconds, while the cloud is still replacing servers in the background. This can take many minutes. So "Apply complete" does not mean "the new version is everywhere". Look at the group itself.
+
+### 3.8 When is infrastructure ready for real customers?
+
+You can start a server in five minutes. So why does a project take months? Because "it runs" and "we would bet the company on it" are two different things. The second is called **production-grade**.
+
+As a rough feeling:
+
+| What you build | How long it often takes |
+| :--- | :--- |
+| A managed service, such as a cloud database | Weeks |
+| Your own group of servers without data | Several weeks |
+| Your own system that stores data on many servers | Months |
+| A complete platform for a company | Many months, sometimes years |
+
+There are three reasons:
+
+1. **The tools are young.** They change quickly, and few people know them deeply.
+2. **One job hides ten others.** You want to fix a typing error. For that you must deploy. The deploy fails because of an old certificate. Renewing it needs a newer system. Three hours later you update servers, and the typing error is still there. People call this **yak shaving**.
+3. **The list of needs is really long.** This is the part that beginners forget in every estimate.
+
+It helps to know two kinds of difficulty. **Essential** difficulty belongs to the problem: customers want the shop to survive a fire. **Accidental** difficulty comes from the tools that you chose. You can only reduce the second kind.
+
+Here is the list, as questions:
+
+| Topic | Ask yourself |
+| :--- | :--- |
+| Install and configure | Is the software installed and set up by code? |
+| Provision | Are servers, networks and rights created by code? |
+| Deploy | Can we bring out a new version without a gap? |
+| High availability | What happens if a process, a server or a data centre dies? |
+| Scaling | What happens with ten times more visitors? |
+| Performance | Did we measure it under load? |
+| Network | Who can reach what? How do we get in ourselves? |
+| Security | Is traffic encrypted? Are disks encrypted? Where are the secrets? |
+| Metrics and alarms | Who notices when it is sick, and how? |
+| Logs | Are they collected in one place, and are old ones removed? |
+| Backups | Do they run, are they stored elsewhere, and did we try to restore one? |
+| Costs | Do we pay for things that nobody uses? |
+| Documentation | Can a new colleague find out how it works? |
+| Tests | Does a machine check it after every change? |
+
+You do not need every line for every system. But decide it on purpose. Write down what you did, what you skipped, and why.
+
+### 3.9 Bringing this way of working to a team
+
+One person can learn Terraform in some weeks. A whole team needs more than a tool. It needs a new habit.
+
+**Talk about the problem, not about the tool.** "Terraform is declarative" convinces nobody who has other worries. Ask first what hurts most. Perhaps releases fail at night, or a new test environment takes two weeks. Then show how this one pain goes away.
+
+Be honest about the price. People must learn new skills, and writing code becomes part of everybody's job. Some colleagues will need help with that. Every change takes a longer way: code, review, apply. And other work waits in the meantime. So the question is not only "is this useful?" It is "is this more useful than the other work on our list?" If nothing hurts, now may be the wrong time.
+
+**Go in steps that are useful alone.** Huge projects that change everything at once often fail. They take longer than planned, and then somebody stops them. Watch out for false steps too. If only the *last* of ten steps brings a benefit, then stopping after step nine leaves you with nothing.
+
+So choose one small, real problem of one team, and solve it completely. Even if the big plan never happens, this part was worth it. And that team will tell the others.
+
+**Give everybody time to learn.** Here is a story that repeats in many companies:
+
+1. One enthusiast writes beautiful code alone.
+2. One night there is an outage. A colleague who never learned Terraform repairs it by hand, because that takes five minutes.
+3. Now the code and reality differ. The next plan looks strange.
+4. People trust the code less, so they do more by hand.
+5. After a few months nobody uses the code.
+
+Nobody did anything stupid. The team only lacked time to practise. The goal is that the way through the code feels *easier* than the way by hand, also at night.
+
+**The golden rule.** When the code is healthy, this sentence is true: *the main branch shows exactly what runs in production*. You can check it. Choose a few folders and run `terraform plan`. "No changes" everywhere is a good sign. Many surprises mean that people work around the code.
+
+**Apply from one branch only.** Imagine that one colleague makes a server bigger from their branch. A second colleague has an older branch that does not know about it. The second one adds a label, and that plan also wants to make the server small again. The state lock (Lesson 0026) does not help. It stops two applies at the same *moment*. It cannot see that two branches tell different stories. There is only one real world, so a shared environment needs one branch.
+
+**Agree on a style.** Good shared code looks as if one person wrote it. Write down a few rules: where files go, which names you use, and what must be documented. `terraform fmt` settles the layout, so nobody has to argue about spaces.
+
+**Write down the why.** Code shows *what* exists. It cannot say *why*. Each module needs a short README. Some teams write it before the code, because it forces them to think about the goal first. Use comments for reasons, and give each variable a `description`.
+
+In a review, one question is worth more than most others: **"How did you test this?"**
+
+**Compared with application code**, the path has the same steps (Lesson 0013). Four things are different:
+
+| | Application code | Infrastructure code |
+| :--- | :--- | :--- |
+| Try it | On your laptop | In a sandbox, because a laptop has no cloud |
+| Branches | Can be deployed to test environments | One branch for each shared environment |
+| Before production | Tests decide | Tests **and** a human who reads the plan, again for each environment |
+| When it fails | The platform keeps the old version running | Nothing goes back by itself. You repair it |
+
+There is no canary either. You cannot delete a database for only one percent of the customers. These two facts lead to a firm rule: try every change in a test environment before production.
+
+Remember also that a plan gets old. If the change of a colleague was applied after you made your plan, make a new plan before you apply. Prepare for errors as well. Some are temporary, and a second apply is enough. If the state could not be saved, keep the file `errored.tfstate` (Lesson 0026). If a lock is left over, remove it only when you are sure that nobody is working.
+
+Tools can run this path for you. Atlantis and HCP Terraform (earlier called Terraform Cloud) write the plan into the pull request and run the apply after approval. A normal CI system can do it too.
+
+When all this works, changing infrastructure becomes boring. In operations, boring is a compliment.
 
 ---
 
@@ -298,6 +435,10 @@ These tools work on different floors of the same building.
 Can Terraform install apps in Kubernetes? Yes, there are providers for Kubernetes and Helm. Many teams use them for a few basic parts, such as ArgoCD itself. For daily app releases, ArgoCD is a better fit, because it repairs drift without waiting for a person (Lesson 0014).
 
 ⚠️ **Never let two tools manage the same thing.** They will undo each other's work forever.
+
+### Clever or clear?
+
+With loops, conditions and functions you can write very clever code. Remember that a colleague must understand it at night. A little cleverness *inside* a module is fine when it makes the module easy to use. If you must explain a line for five minutes, write it in a longer and plainer way.
 
 ---
 
@@ -392,7 +533,7 @@ Can Terraform install apps in Kubernetes? Yes, there are providers for Kubernete
    terraform plan
    ```
    **What you should see**: lines such as `local_file.page[0] has moved to local_file.page["cart"]`, and `Plan: 0 to add, 0 to change, 0 to destroy.`
-6. Apply it. Only the notebook changes.
+6. Apply it. Only the state changes, the files do not.
 7. Now remove `"cart"` from the list again, and also delete its `moved` block. Run `terraform plan`.
    **What you should see**: `Plan: 0 to add, 0 to change, 1 to destroy.` Only the cart page. This is what we wanted.
 8. Clean up with `terraform destroy`.
@@ -401,7 +542,7 @@ Can Terraform install apps in Kubernetes? Yes, there are providers for Kubernete
 
 1. Create a new folder:
    ```bash
-   mkdir ~/tf-lab/07-shop-map
+   mkdir -p ~/tf-lab/07-shop-map
    ```
    ```bash
    cd ~/tf-lab/07-shop-map
@@ -488,7 +629,7 @@ Can Terraform install apps in Kubernetes? Yes, there are providers for Kubernete
 
 1. Create a new folder:
    ```bash
-   mkdir ~/tf-lab/08-no-gap
+   mkdir -p ~/tf-lab/08-no-gap
    ```
    ```bash
    cd ~/tf-lab/08-no-gap
@@ -563,7 +704,7 @@ Can Terraform install apps in Kubernetes? Yes, there are providers for Kubernete
 
 1. Create a new folder:
    ```bash
-   mkdir ~/tf-lab/09-secret
+   mkdir -p ~/tf-lab/09-secret
    ```
    ```bash
    cd ~/tf-lab/09-secret
@@ -597,6 +738,7 @@ Can Terraform install apps in Kubernetes? Yes, there are providers for Kubernete
    read -rs TF_VAR_db_password
    ```
    `-s` means silent. This way the password is not in your shell history either.
+   (You may see another trick: a space before the command. Many shells do not save such lines. It depends on a setting, so do not rely on it.)
 4. Make it available to Terraform:
    ```bash
    export TF_VAR_db_password
@@ -747,19 +889,49 @@ Two warnings about `prevent_destroy`:
 - It protects only while the block is in your code. If somebody deletes the whole `resource` block, the protection is deleted with it.
 - It is a seat belt, not a backup. You still need backups (Lesson 0015).
 
+AWS can also take one last copy when the database is deleted, called a **final snapshot**. Examples on the internet often switch it off with `skip_final_snapshot = true`, because that is easier in tests. For a real database, keep the snapshot.
+
 ### 7.2 Ways to give a secret to Terraform
 
 | Way | Good | Not so good |
 | :--- | :--- | :--- |
 | Written in the code | Nothing | Everybody with the repository has it. **Never do this** |
-| Environment variable `TF_VAR_x` | Works everywhere, no extra system | Everybody must store it safely somewhere |
-| Encrypted file in git (for example with SOPS) | Versioned together with the code | You must manage an encryption key |
-| Secret store (for example Vault, or the one in your cloud) | Access rights, a log of who read it, simple rotation | One more system to run or pay for |
+| Environment variable `TF_VAR_x` | Works everywhere, free, easy in tests | The code does not show where the value comes from. Everybody stores it in their own way. It is easy to forget one environment |
+| Encrypted file in git (for example with SOPS) | Versioned and tested together with the code | You must manage an encryption key. If the key leaks, all old versions in git can be opened too. You see little about who read what |
+| Secret store (for example Vault, or the one in your cloud) | Access rights, a log of who read it, simple rotation, one way for everybody | One more system to run or pay for. A program must first prove who it is. The value is not stored with the code, so one environment can be forgotten |
 | The cloud creates the secret itself | Terraform never sees it | Not every service offers it |
 
 **Rotation** means replacing a secret with a new one from time to time.
 
-There is a second kind of secret: the login that Terraform itself uses for the cloud. On your laptop it comes from the login tool of the cloud. In CI, prefer a short-lived login. Many CI systems can prove who they are to the cloud, and receive a key that works for an hour. The name of this method is **OIDC** (OpenID Connect). There is no permanent key that could leak.
+SOPS is a small tool that makes encrypted files comfortable. It opens the file in your editor as normal text. When you save, it encrypts the values again.
+
+There is a second kind of secret: the login that Terraform itself uses for the cloud. A provider looks for it in several places: environment variables, a login file, or an identity that belongs to the machine. Never write it in the `provider` block. Then everybody would share one login, and it would be in git.
+
+**For a person**, the login comes from the login tool of the cloud, or from a password manager. Good tools ask for your password and give Terraform a key that works only for a few hours.
+
+**For a machine**, such as a CI server, nobody can type a password. There are three ways:
+
+| Way | How it works | Good to know |
+| :--- | :--- | :--- |
+| Stored key | You create a user for the machine and save its key in the settings of the CI system | Works everywhere. But the key lives for years, and somebody must remember to change it |
+| **Role** on the machine | The CI server runs inside the cloud. The cloud gives this server a role, and hands it a fresh short-lived key again and again | No key to manage. Works only inside that cloud |
+| **OIDC** (OpenID Connect) | The CI system proves who it is. The cloud trusts it and gives a key for about an hour | No key to manage. Works from outside. The usual choice today |
+
+A **role** is like a safety vest at a building site. It belongs to no person. Whoever is allowed to wear it gets its rights for a while, and then takes it off. A rule says who may wear it.
+
+With OIDC, write this rule carefully. Say exactly which repository and which branch may use the role. If you allow "everything from this CI company", then strangers who use the same company can come in too.
+
+**The CI server is a rich target.** To build any infrastructure, it needs very wide rights. At the same time it runs code from every developer. Whoever controls it controls everything. So protect it in layers:
+
+- Do not put it on the public internet. Update it, and ask everybody for a login.
+- Ask a second person to approve each apply, after reading the code and the plan.
+- Use two roles. The plan runs *before* anybody has reviewed the code, so its role may only read. Only the apply, from the main branch, gets a role that may change things. Otherwise an unread pull request could already change your cloud.
+- Do not build one pipeline that may do everything. Let the network, the databases and the apps have their own pipelines, each with few rights.
+- Protect the Git server and the pipeline files as well (Lesson 0021). Whoever can change them can make the CI server do anything.
+- Use short-lived logins instead of stored keys.
+- Best of all, keep the wide rights out of the CI server. Give them to a small separate worker. The CI server may only ask it: "Run plan or apply, for this repository, on the main branch." The worker refuses everything else.
+
+Hiding the CI server from the internet has a small price. A Git service outside cannot call it any more to say "there is a new commit". So the CI server must ask by itself, for example every minute. That is a fair price for the safety.
 
 > #### 🔎 Going deeper (optional, skip on first read): ephemeral values
 >
@@ -772,6 +944,8 @@ There is a second kind of secret: the login that Terraform itself uses for the c
 > - OpenTofu added similar features in version 1.11. It can also encrypt the whole state.
 
 ### 7.3 The test ladder
+
+Many teams are afraid of changes. So they change rarely, and collect many changes into one big release. That makes things worse, because big releases break more often. Tests are the way out. No test can prove that nothing will break. But each one gives you more confidence.
 
 Cheap tests come first. Climb only as high as you need.
 
@@ -787,10 +961,40 @@ Cheap tests come first. Climb only as high as you need.
 
 A linter is a program that reads code and points at suspicious places. Terratest is a library for tests in the Go language. It creates real infrastructure, checks it (for example with a web request) and deletes it.
 
-Two rules for step 7:
+**Why step 7 needs a real place.** You can run a web program on your laptop and test it there. You cannot run a cloud network on your laptop. Nearly everything that infrastructure code does is talking to other systems. So even the smallest real test, one module alone, creates real things. Every team needs a **sandbox** for this. One for each developer is best.
 
-- Use a separate test account, never production.
-- Give everything a random name, so that two tests can run at the same time.
+A real test always has the same three parts:
+
+1. **Apply** a small example that uses the module.
+2. **Check** it in the way that people use it: ask the web address, or connect to the database.
+3. **Destroy** it, also when the check failed.
+
+You would do the same by hand. The test only writes it down.
+
+Rules for step 7:
+
+- Use a separate test account, never production. It is best when the automatic tests have an account of their own, apart from the sandboxes where people try things by hand. Then a nightly clean-up cannot delete the work of a colleague.
+- Give everything a random name, so that two tests can run at the same time. Give each test its own copy of the folder too, or they fight about the state.
+- Ask again and again for a few minutes before you call it a failure. New infrastructure needs time to wake up.
+- Give the whole test plenty of time. If the test program is stopped too early, the clean-up is stopped too, and forgotten things cost money.
+- Clean the sandbox regularly. Many teams run a tool every night that deletes everything older than a day or two.
+
+**Make modules easy to test.** A module that searches for its database by itself can only be tested together with that database. Make the address an input instead. Then a test can pass any value. Programmers call this **dependency injection**: things that you need are handed to you from outside. You can also make the input optional: if nobody gives an address, the module searches for the database itself. Then daily use stays short, and tests stay easy.
+
+**Test several modules together** as well, for example the database and the program that uses it. This is an integration test (Lesson 0013). Use a separate state for it. While you work on it, split it into stages that you can skip. Then you can keep the database, which takes ten minutes to start, and repeat only the last part.
+
+**Do not build the whole company from zero for each test.** Every created thing has a tiny chance to fail for no good reason. Suppose it is one in a thousand. With 600 things, almost half of all runs fail. A better way is one test environment that always exists. Apply only the *change* to it, and then check. This also tests the most important question: can we get from the old version to the new one without a gap?
+
+Speed matters for people, too. If a test run takes a whole day, you get one try per day, and soon nobody looks at the result.
+
+> #### 🔎 Going deeper (optional, skip on first read): rules, servers and flaky tests
+>
+> - **Policy as code.** Some rules belong to the whole company: "Everything has an owner tag", "No port is open to the world". A tool such as **Open Policy Agent** (OPA) reads the plan as JSON and refuses plans that break a rule. Security people write the rule once, and it works in every project.
+> - **What each kind can see.** Checks that only read code are fast, stable and need no login. But they see only values that are written down, not values that are calculated. Checks of the plan see more, and need a login. Neither proves that the result *works*.
+> - **Server tests.** Tools such as Goss or InSpec look at a running server: is this file there, is this program installed, does this port answer?
+> - **Flaky tests.** Sometimes a test fails because the cloud had a hiccup. Repeat a step automatically only for errors that you know to be temporary. Repeating everything hides real faults.
+
+Start with the cheapest steps today. Any test is better than none. Infrastructure code that nobody tests stops working after a while, even if nobody touches it, because everything around it changes.
 
 ---
 
@@ -805,10 +1009,15 @@ Two rules for step 7:
 | All IDs of a `count` resource | `docker_container.web[*].id` |
 | All IDs of a `for_each` resource | `[for c in docker_container.service : c.id]` |
 | Several copies of a whole module | `for_each` inside the `module` block |
+| The one thing that exists, when two resources are switched by a condition | `one(concat(docker_container.big[*].id, docker_container.small[*].id))` |
+
+The last line reads both lists, joins them, and takes the single item. It is safer than writing the condition a second time. If the condition changes one day, this line still works.
+
+A loop or a condition can also live inside a text. It looks like this: `%{ for n in var.pages }${n} %{ endfor }`, or `%{ if var.debug }debug is on%{ endif }`. It is useful in template files. A `~` next to the bracket, as in `%{~ endfor ~}`, removes the empty lines around it.
 
 ### Repeated blocks inside a resource
 
-Sometimes a block *inside* a resource must be repeated, for example several ports. That is the job of `dynamic`:
+Sometimes a block *inside* a resource must be repeated, for example several ports. `count` cannot do this, because it copies whole resources only. That is the job of `dynamic`:
 
 ```hcl
 dynamic "ports" {
@@ -830,7 +1039,15 @@ dynamic "ports" {
 count = random_integer.number.result   # the number does not exist yet
 ```
 
-Terraform answers with `Invalid count argument`. The plan must say how many things it will create, and here nobody knows yet. Use a variable or a fixed list.
+Terraform answers with `Invalid count argument`. The plan must say how many things it will create, and here nobody knows yet. Use a variable or a fixed list. The answer of a `data` source works too, if Terraform can read it during the plan.
+
+The error message also suggests the option `-target`, which applies only one part first. Keep that for emergencies.
+
+### Labels on everything
+
+Clouds let you put labels on things. They are called **tags**. Agree on a few, for example `owner = "team-cart"` and `managed_by = "terraform"`. The first one tells you whom to ask. The second one says: "Do not change this by hand." Tags also help you see which team causes which cost.
+
+Some providers can add tags to everything at once. In the AWS provider this block is called `default_tags`. A single resource can still use its own value. A few resource types do not take part, for example the auto scaling groups of AWS. There you write the tags yourself.
 
 ### Checks that stop bad changes
 
@@ -840,6 +1057,24 @@ Terraform answers with `Invalid count argument`. The plan must say how many thin
 | `precondition` | In a `lifecycle` block | Before the thing is created or changed |
 | `postcondition` | In a `lifecycle` block | After the thing is created |
 | `check` | Its own block | At the end. It warns, but does not stop |
+
+Which one should you take? Use `validation` for a simple rule about one input, such as "at least 1 copy". (Before Terraform 1.9, it could only look at its own variable.) Use a `precondition` for something that must be true before the change, such as "this server type exists in this region". Use a `postcondition` for a promise that must be true afterwards, such as "the servers are in more than one zone". Inside a postcondition you write `self.name` for the thing's own setting.
+
+These checks are quick but simple. They cannot wait and try again for two minutes until a web page answers. For that you need a real test (Section 7.3).
+
+There is also a small helper for values that may be missing: `try(a, b)` gives `a`, or `b` if reading `a` causes an error.
+
+### Emergency exits: running a script from Terraform
+
+Sometimes no provider can do what you need. Terraform has a few emergency exits:
+
+- A **provisioner** is a block inside a resource that runs a script when the thing is created, or just before it is deleted. `local-exec` runs it on your computer. `remote-exec` logs in to the new server and runs it there.
+- `terraform_data` is a resource that creates nothing. It exists so that you can hang a provisioner on it. Older code uses `null_resource` for this. A provisioner normally runs only once, when its resource is created. With `triggers_replace` you name a value, for example a version number. When this value changes, the resource is made again, and the script runs again.
+- The `external` data source runs a program and reads its answer as JSON.
+
+Use them only when nothing else works. Terraform cannot show in the plan what a script will do. And the script may need a program that your colleague does not have.
+
+For setting up a new server, a start-up script (Lesson 0025, Section 3.6) or a ready image is nearly always better than `remote-exec`. You do not have to open SSH. It also works for servers that the scaling group starts at night, when nobody runs Terraform. And it leaves a log on the server.
 
 ---
 
@@ -954,6 +1189,7 @@ See `prevent_destroy` at work.
 | Set a variable from outside | `export TF_VAR_name=value` |
 | Check the layout in CI | `terraform fmt -check -recursive` |
 | Run the tests | `terraform test` |
+| Is the code still the truth? | `terraform plan` on the main branch shows "No changes" |
 
 **The review checklist for a Terraform pull request:**
 
@@ -1014,7 +1250,7 @@ A pipeline fails with `Error: Invalid for_each argument`. The message says that 
 
 ### E. Practical Challenge
 
-Extend `07-shop-map`:
+Extend `07-shop-map`. You destroyed its containers in 6.3, so first run `terraform apply` once. Then:
 
 1. Add a field `enabled = optional(bool, true)` to each service.
 2. Create containers only for services that are enabled.

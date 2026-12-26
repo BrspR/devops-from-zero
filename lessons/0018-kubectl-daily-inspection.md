@@ -25,7 +25,7 @@ On Windows, use a WSL terminal. On macOS, all commands work in the normal Termin
 
 1. **First sitting:** Sections 1, 2 and 3.1. Then do 6.1 to 6.3.
 2. **Second sitting:** Section 3.2. Then do 6.4. This is the heart of the lesson.
-3. **Third sitting:** Section 3.3. Then do 6.5 to 6.8.
+3. **Third sitting:** Sections 3.3 to 3.5. Then do 6.5 to 6.8.
 4. **Fourth sitting:** Sections 6.9 to 6.11, the stories in Section 9, and the exercises.
 
 You may skip Section 6.13, Section 9a and everything marked "🔎 Going deeper" on the first read.
@@ -113,6 +113,9 @@ A kubeconfig file has three lists and one pointer:
 * **contexts**: bookmarks. Each one joins one cluster and one user, and perhaps a default namespace.
 * **current-context**: the bookmark that is open now.
 
+**Several files at once.** `KUBECONFIG` may name more than one file, with `:` between them. `kubectl` then shows the contexts of all of them. `kubectl config view --flatten` prints them as one file, with all keys inside, so treat this output like a password. Two contexts with the same name do not
+mix: the first file wins. Rename one of them before you join files.
+
 > **This file is a key.** Whoever has it can do everything that you can do. Make it readable only for yourself with `chmod 600 ~/.kube/config`. Never put it into Git, and never send it in a chat.
 
 **Why this matters so much.** At Paloma, there are two files: `~/.kube/config2` for production, and `~/.kube/config3` for the lab. In both files, the context has the *same name*. So the name does not tell you where you are. Only the address does. Many accidents in this profession begin with the sentence "I thought I was in the test cluster".
@@ -150,6 +153,45 @@ flowchart TD
 Many problems become clear when you ask: "Who owns this?" and "Who should find this?"
 
 **Now try it.** Sections 6.5 to 6.7 show you both kinds of connections.
+
+### 3.4 Every object has an address
+
+The API server speaks HTTP, like a website. Each object has its own path. For example, the Pod `web-1` in the namespace `shop` lives at `/api/v1/namespaces/shop/pods/web-1`. `kubectl` only sends HTTP requests to such paths, and prints the answers in a nice form. You can watch it: add `-v=6` to any command, and you see the addresses that it calls.
+
+This is why so many tools exist. Everything that `kubectl` can do, another program can do as well, with the same rights and the same rules:
+
+* **In the terminal**: `k9s` shows a cluster like a file manager.
+* **In a window or a browser**: Headlamp or Lens. The old "Kubernetes Dashboard" is no longer developed.
+* **In the editor**: extensions, for example for Visual Studio Code.
+* **Inside `kubectl`**: plug-ins. The tool `krew` finds and installs them.
+
+They are comfortable. But first learn the plain commands. They work on every server and in every pipeline. ⚠️ A web page for a cluster is a door to the cluster. Never put it on the open internet.
+
+How do you reach such a page, or the API itself, without opening a door? With `kubectl proxy`. It makes a private tunnel: your own computer listens on `localhost:8001`, and `kubectl` passes each request on with *your* rights. When you press `Ctrl+C`, the tunnel is gone. While it runs, every program on your computer can use it, so do not leave it open.
+
+**Do the versions fit?** `k version` shows two numbers: the version of your `kubectl` and the version of the server. They may differ by one minor version, such as 1.33 and 1.34. With a larger difference, some commands can behave strangely.
+
+### 3.5 Label or annotation?
+
+Both are small notes on an object, with a key and a value. The difference is the purpose:
+
+* A **label** is for *finding*. `k get po -l team=sales` works, and Services look for labels. A value has at most 63 characters. It may use letters, digits, `-`, `_` and `.`, and it begins and ends with a letter or a digit. For the name, the same rules hold.
+* An **annotation** is for *telling*. Examples: the number of the build, a link to the documentation, the reason for the last change, or a setting for a tool. You cannot search for it with `-l`.
+
+**If you are not sure, begin with an annotation.** Make it a label on the day when you want to search for it.
+
+**A label does not fall down to the children.** You put a label on a Deployment. Its Pods do not get it. The Pods are made from the `template`, and only labels in the template reach them. If you add one there, the template is a new one, and so Kubernetes replaces all Pods.
+
+**The same search inside a file.** In YAML, the search stands under `selector`. You will meet two forms:
+
+* `matchLabels` lists pairs, such as `app: web`.
+* `matchExpressions` can say more, with the words `In`, `NotIn`, `Exists` and `DoesNotExist`. For example: `tier` is `In` the list `web, api`.
+
+If there are several lines, all of them must fit. A Deployment understands both forms. A Service is older, and knows only the simple list of pairs, directly under `selector`.
+
+A key can have a prefix with a slash: `example.com/build-number`. Use a domain that belongs to you. Then your key never collides with the key of another tool. Prefixes with `kubernetes.io` or `k8s.io` belong to the Kubernetes project.
+
+Nobody checks the text in an annotation. If a tool expects `"true"` and you write `"ture"`, there is no error message. And do not use annotations as a database. They are small notes for *this* object, and not a store for your data.
 
 > 🔎 **Going deeper (optional, skip on first read): API groups and versions**
 >
@@ -521,6 +563,8 @@ k get po -n shop -l 'team!=sales'
 
 **What you should see**: `hungry`, `sleepy`, *and* `typo`. `typo` has no label `team` at all. For Kubernetes, "no label" also counts as "not sales".
 
+You can also ask only whether the label *exists*. `-l team` finds all Pods that have a label `team`, whatever its value is. `-l '!team'` finds all Pods without it. The quotes are important, because the shell uses `!` for itself. A comma means "and": `-l 'app=web,!canary'`.
+
 **Step 16.** You can also ask for some fixed fields of the object, instead of labels.
 
 ```bash
@@ -614,6 +658,8 @@ k api-resources
 ```
 
 **What you should see**: a long table with the full name, the short name, the version, and whether it lives in a namespace. If a company adds a CRD, it appears here too.
+
+And if you forget how a *command* works, ask the command: `k get --help`. It shows examples first, then all options. This works for every command, also without a cluster.
 
 ### 6.10 Am I allowed to do this?
 

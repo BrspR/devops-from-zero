@@ -25,7 +25,7 @@
 | :--- | :--- | :--- |
 | First | Sections 1, 2, and 3.1 to 3.3 | 6.1 to 6.3: state, lock and drift |
 | Second | 3.4 | 6.4 and 6.5: import, and a shared state |
-| Third | 3.5 and 3.6 | 6.6 and 6.7: modules and environments |
+| Third | 3.5 to 3.7 | 6.6 and 6.7: modules and environments |
 | Fourth | Sections 4, 5 and 7 to 9 | The exercises |
 
 **New words in this lesson**
@@ -84,7 +84,7 @@ A baker has one cookie cutter in the shape of a star. The baker does not cut eac
 A theatre group rehearses before the show. The rehearsal room has the same script and the same scenes. But there is no audience. If someone falls, nobody has lost an evening.
 
 - **dev** (development): the place to try things. It may break.
-- **stage** (staging): the last rehearsal. It should look like production.
+- **stage** (staging): the last rehearsal. It should look like production. It may have fewer and smaller servers, to save money. The rest should be the same.
 - **prod** (production): the show, with real customers.
 
 ---
@@ -167,7 +167,7 @@ It is a JSON file. (JSON is a text format for data, with names and values.) Here
 | `type` and `name` | Together they are your nickname: `docker_container.web` |
 | `attributes` | Everything Terraform knows about the real thing, including its ID |
 
-⚠️ **Never edit this file by hand.** One missing comma can stop the whole project. Use the `terraform state` commands instead.
+⚠️ **Never edit this file by hand.** One missing comma can stop the whole project. Use the `terraform state` commands instead. Do not write scripts that read the file either. Its format belongs to Terraform and may change. If a script needs a value, make it an `output`.
 
 ### 3.2 Backends: where the book is kept
 
@@ -232,6 +232,8 @@ When a root module uses another folder, that folder is called a **child module**
 
 **In words**: the root module gives values to the child. The child creates the resources. The child gives back answers. The root cannot look inside the child. It only sees the outputs. This is like a coffee machine: you press a button (input) and you get coffee (output).
 
+One mistake is very common in a first module: a fixed name inside it, such as `name = "shop-web"`. It works once. The second use fails, because the name is already taken. So make names an input. Other good inputs are the things that differ between dev and prod, such as the size and the number of copies.
+
 ### 3.6 One state per environment
 
 The most important design decision is: **which things share one state?**
@@ -244,9 +246,49 @@ ONE BIG STATE                          SMALL STATES
 └───────────────────────────┘          a mistake stays in its own box
 ```
 
-**In words**: on the left, everything is in one book, so one wrong command can reach everything. On the right, each environment has its own book. A command in the dev folder cannot see prod. We say that the **blast radius** is smaller.
+**In words**: on the left, everything is in one book, so one wrong command can reach everything. On the right, each environment has its own book. A command in the dev folder cannot see prod. We say that the **blast radius** is smaller. (Separate states do not separate the *networks*. Lesson 0037 explains how to do that.)
 
 A ship uses the same idea. Its hull is divided by walls. If one part fills with water, the ship still floats. You will meet these walls, called **bulkheads**, again in Lesson 0032.
+
+Why so much care? A mistake in normal app code usually breaks one part of one app. A mistake in infrastructure code can break the network, the database and *all* apps at once. So infrastructure code needs more walls and more checks than other code.
+
+### 3.7 Good modules: small, joined together, shown by example
+
+**Keep them small.** Imagine one module with the network, the database and all apps of a company. What goes wrong?
+
+- Every plan takes many minutes.
+- Whoever changes one label needs the rights to change *everything*.
+- One mistake can reach everything.
+- Nobody understands all of it, and nobody reads a plan with a thousand lines. The one line about the deleted database is in there too.
+- It is almost impossible to test.
+
+So let each module do one thing.
+
+**Join them.** Small modules work together like building bricks. The output of one is the input of the next. This is called **composition**.
+
+```text
+ module "servers" ──► output: group name ───┐
+                                            ├──► module "shop-service" ──► output: url
+ module "balancer" ─► output: address ──────┘
+```
+
+**In words**: one module only knows how to run a group of servers. Another only knows how to make a load balancer. Neither knows anything about the shop. A third module, `shop-service`, uses both and adds the shop's own settings. The first two can be used again for other services.
+
+To make this work, a module should not go and look for things by itself. Give it what it needs as inputs, for example the network ID. Return everything useful as outputs. One input is nearly always worth having: `environment`. If every name contains it, such as `shop-dev` and `shop-prod`, nobody mixes them up.
+
+**Show an example.** A child module cannot run alone. So put a small root module next to it that uses it:
+
+```text
+modules/web-page/      ← the module
+examples/web-page/     ← a tiny project that uses it, with a README
+tests/                 ← automatic tests that run the example
+```
+
+**In words**: the example does three jobs. You can try the module by hand. A test can run it automatically (Lesson 0027). And a colleague sees how to use it. A module can have several examples, one for each important way to use it. Each example gets its own test.
+
+Here is a good trick: write the example *first*, before the module exists. You then think like a user: "what would I like to type?" The module becomes much nicer to use. So a good order for a new module is this. First decide what it must do and what you skip (the list in Lesson 0027, Section 3.8). Then write the example, then the small modules, and at the end the tests.
+
+👉 **Now try 6.6 and 6.7.** You will write a small module and use it twice.
 
 ---
 
@@ -307,6 +349,8 @@ Start small and split when it hurts. Split first by environment. Then split thin
 ### Should everything be a module?
 
 No. A module that wraps a single resource, with the same settings under new names, only adds a layer to read. Make a module when you use a *group* of things more than once, or when you want to hide details that others should not have to know.
+
+The big win comes in a company with many teams. One module can describe "how we run a service here": the servers, the scaling, the load balancer and the alarms. Each team then runs its own service with ten lines. The hard thinking was done once, and everybody gets the tested version. The experts no longer have to build every service themselves, so nobody waits for them. When a company rule changes, they publish a new version of the module, and each team moves to it.
 
 ---
 
@@ -619,7 +663,7 @@ Now we build this layout:
    }
    ```
    **New here**:
-   - `locals { ... }` gives a name to a value that you use inside the module. It is a sticky note, not an input. The user of the module cannot change it. You read it with `local.page` (without the "s").
+   - `locals { ... }` gives a name to a value that you use inside the module. It is a sticky note, not an input. The user of the module cannot change it. You read it with `local.page` (without the "s"). It is also good for mysterious values that appear in several places. `local.http_port` says more than `80`.
    - `"this"` is a common nickname when a module has only one main thing of a type.
    - There is **no** `provider "docker" {}` block. A child module says *which* provider it needs. The root module decides *how to connect*.
 5. Create `outputs.tf`:
@@ -739,6 +783,16 @@ Two notes about this block:
 
 Switch on **versioning** for the bucket as well. Then S3 keeps older copies of the state, and you can go back after an accident.
 
+Why do so many teams choose file storage like S3 for the state? The cloud runs it for you. It almost never loses a file. It costs very little. And it can encrypt, lock and keep old versions. Give the bucket four protections: versioning, encryption, a block on all public access, and `prevent_destroy` (Lesson 0027) so that nobody deletes it by accident.
+
+**Less copying.** You can put the lines that are the same everywhere into one small file, for example `backend.hcl`, with `bucket`, `region` and `encrypt`. In each folder you then write only the `key`. You join the two parts when you prepare the folder:
+
+```bash
+terraform init -backend-config=backend.hcl
+```
+
+This is called a **partial configuration**. The `key` must still be different in every folder.
+
 ### 7.2 Where can a module come from?
 
 ```hcl
@@ -767,7 +821,15 @@ Without versions                 With versions
 
 **In words**: on the left, both environments use the same folder. When you change the module for a test in dev, the next prod apply gets the change too. On the right, each environment names a version. You try v1.3.0 in dev. When it works, you change one number in prod.
 
-A version number has three parts: `MAJOR.MINOR.PATCH`.
+`ref` could also be a branch name or a commit hash. A tag is better than both. A branch moves: tomorrow the same name can give you other code. A commit hash never moves, but nobody can read it. A tag stays in place *and* has a friendly name.
+
+While you write a module on your own laptop, use the local path from 6.7. Then you see each edit at once, without a new version every time. Use versions for the environments that you share with others.
+
+If the module repository is private, Terraform needs a login for it. Use an SSH address and your SSH key (Lesson 0021). Never write a password into the `source` line.
+
+There are also public libraries of ready-made modules, called **registries**. A module from there looks like this: `source = "terraform-aws-modules/vpc/aws"`, with a separate line `version = "~> 5.0"`. Modules in the public registry follow fixed rules: a naming scheme, a README, the usual file names and version tags. You can start quickly with one. But it is code from strangers that runs with your cloud login. Read it, and use a fixed version. Companies can also run a private registry for their own modules.
+
+A version number has three parts: `MAJOR.MINOR.PATCH`. You know them from Lesson 0013, section 3.3. For a module they mean:
 
 - **PATCH** grows for a bug fix. It is safe to take.
 - **MINOR** grows for a new feature that breaks nothing.
@@ -793,6 +855,17 @@ modules/                ← usually its own git repository, with versions
 
 **In words**: first split by environment, then split by part. Each folder at the end has its own state. An app change cannot delete the network by accident, because the network is not in that state.
 
+A few habits make such a layout pleasant to use:
+
+- **Two repositories.** `modules` holds the building plans. `live` holds the houses that were built from them.
+- **Extra folders next to the environments.** Many teams have `mgmt` for the tools of the team itself, such as the CI server. They have `global` for things that belong to all environments, such as user accounts and the state bucket.
+- **The same path everywhere.** The folder `prod/database` keeps its state under the key `prod/database/terraform.tfstate`. Then everybody can guess where a state is.
+- **The same file names everywhere.** `main.tf`, `variables.tf` and `outputs.tf` are the minimum. Some teams add `providers.tf` for the connections, and `dependencies.tf` for all `data` blocks. Terraform does not care about the names. Your colleagues do. When `main.tf` becomes long, split it by topic, for example `main-users.tf` and `main-storage.tf`. With the same first word, these files stay together in the list. If a folder needs ten files, it probably wants to be several smaller modules.
+
+**One tool name you will hear: Terragrunt.** It is a small program around Terraform or OpenTofu that fills in the repeated backend lines, sets the key from the folder path, and can run many folders with one command.
+
+With Terragrunt, an environment folder needs only one short file. It says which module to use, in which version, and with which input values. The provider and backend lines are not copied into each folder. To move prod to a new version, you change one number.
+
 How does the shop page find the database address, if the database is in another folder? There are two common ways:
 
 1. **Look it up in the real world** with a `data` source, for example by name.
@@ -807,7 +880,51 @@ How does the shop page find the database address, if the database is in another 
      }
    }
    ```
-   Then `data.terraform_remote_state.database.outputs.address` gives the value. The catch is that whoever runs this must be allowed to read the *whole* other state, including its secrets. So many teams prefer way 1.
+   Then `data.terraform_remote_state.database.outputs.address` gives the value. This way only reads. The shop page cannot change or break the state of the database. The catch is that whoever runs this must be allowed to read the *whole* other state, including its secrets. So many teams prefer way 1.
+
+**Where should this lookup stand?** Not inside the reusable module. Give the module a plain input such as `database_address`, and do the lookup in the environment folder that calls it. Then the module does not need to know where another team keeps its state. You can test it with any address, and use it in other projects.
+
+### 7.4 Read along: one project, several places
+
+A `provider` block describes one connection: one region and one account. What if you need two? Then you give the second one a nickname, called an **alias**:
+
+```hcl
+provider "aws" {
+  region = "eu-central-1"
+}
+
+provider "aws" {
+  alias  = "backup"
+  region = "eu-west-1"
+}
+
+module "database_copy" {
+  source    = "../../modules/database"
+  providers = { aws = aws.backup }
+}
+```
+
+| Line | Meaning |
+| :--- | :--- |
+| `provider "aws" { region = ... }` | The normal connection. Everything uses it, unless you say something else |
+| `alias = "backup"` | The nickname of the second connection |
+| `providers = { aws = aws.backup }` | "Inside this module, `aws` means the connection `backup`" |
+
+For a single resource you write `provider = aws.backup` instead.
+
+This example keeps a copy of the database in another part of the world. If a whole region fails, the copy is still there.
+
+Another use is a second *account*. The block then contains `assume_role`, with the role that Terraform should take in the other account (Lesson 0027 explains roles).
+
+**The rule for modules.** Do not write `provider` blocks inside a child module. The module would then decide the region and the login for everybody. Each block also starts its own helper process, so many of them make every plan slow. The root module makes the connections and hands them in. If a module needs two connections, it says so in `required_providers`, with the line `configuration_aliases = [aws.main, aws.backup]`.
+
+**Use this rarely.** Three warnings:
+
+1. **It ties places together.** You have a second region in case the first one fails. But if both are in one state, `plan` must talk to both. On the day when one region is down, Terraform cannot work in the other one either. Separate projects are safer. An alias is right when the parts really belong together. The same is true for two accounts, or for two different providers in one project.
+2. **Running in several regions at once is hard.** The network between them is slow. You must decide who may write to the database. Two regions must not invent the same order number. And some countries have rules about where data may be stored. Lessons 0029 and 0030 explain the data part.
+3. **Do not create a cluster and fill it in the same project.** The Kubernetes provider needs the address of the cluster before the cluster exists. Terraform cannot order this safely. Create the cluster in one project, and put the apps in with another one, or with ArgoCD.
+
+And several cloud *companies*? Large firms often have more than one, for example after buying another firm. It is seldom a goal in itself, because the team must know everything twice. If you must, keep each cloud in its own project.
 
 ---
 
@@ -851,11 +968,26 @@ removed {
 
 In code, `terraform.workspace` gives the current name. For example, `name = "shop-${terraform.workspace}"` gives every copy its own container name.
 
+Behind the scenes there is no magic. Each workspace has its own state file, in its own path of the *same* backend. Switching the workspace means "read another file from now on".
+
+### Scripts and other texts in their own files
+
+Sometimes a resource needs a longer text, such as a start-up script or a config file. Do not write a long script in the middle of your `.tf` file. Two languages in one file are hard to read, and your editor cannot help you. Put the text in its own file and fill in the values:
+
+```hcl
+content = templatefile("${path.module}/page.html.tpl", {
+  shop_name = var.name
+})
+```
+
+`templatefile` reads the file and replaces `${shop_name}` in it with the value. The file knows only the names that you hand over here. So you write `${shop_name}` in it, and not `${var.name}`. `path.module` means "the folder of this module". The next block explains why it is needed.
+
 > #### 🔎 Going deeper (optional, skip on first read)
 >
-> - **Path traps in modules.** In a child module, `./page.html` means the folder where you *run* Terraform, not the folder of the module. Write `${path.module}/page.html` when a module brings its own files.
-> - **Nested blocks or separate resources?** Some clouds let you write firewall rules inside the firewall block, or as separate resources. Do not mix both ways for one firewall. They overwrite each other. In a module, separate resources are better, because users can then add their own rules.
-> - **Chicken and egg.** The bucket that stores the state must exist before the first state can be stored there. Teams create it once by hand or with a small separate project that has a local state. They then migrate that state into the new bucket.
+> - **Path traps in modules.** In a child module, `./page.html` means the folder where you *run* Terraform, not the folder of the module. Write `${path.module}/page.html` when a module brings its own files. There are two relatives: `path.root` is the folder of the root module, and `path.cwd` is the folder where the command was started. The last two are usually the same.
+> - **Nested blocks or separate resources?** Some clouds let you write firewall rules inside the firewall block, or as separate resources. Do not mix both ways for one firewall. They overwrite each other. In a module, separate resources are better, because users can then add their own rules. For this they need the ID of the firewall, so give it to them as an `output`.
+> - **Chicken and egg.** The bucket that stores the state must exist before the first state can be stored there. Teams create it once by hand or with a small separate project that has a local state. They then migrate that state into the new bucket. To delete the bucket one day, go the same way backwards: move the state back to the laptop first, then destroy. The good news: one bucket can hold the states of all projects of an account, so you do this once.
+> - **What does a lock need?** Two people may try at the same moment, and only one may win. So the store must be able to say "write this, but only if it does not exist yet", and everybody must see the result at once. Lesson 0030 explains why this is harder than it sounds.
 > - **Encrypted state.** OpenTofu (from version 1.7) can encrypt the state itself, before it leaves your laptop. Terraform relies on the backend for encryption.
 > - **Generated code for imports.** With an `import` block and no `resource` block, `terraform plan -generate-config-out=generated.tf` writes a first draft of the resource for you. Always read and clean the draft.
 
@@ -906,6 +1038,8 @@ In code, `terraform.workspace` gives the current name. For example, `name = "sho
 | `Unsupported attribute` on `module.x.y` | The module has no output `y`. Add it to `outputs.tf` |
 | `Backend configuration changed` | Run `terraform init -migrate-state` to move the state, or `-reconfigure` if you want to use the new place without copying |
 | `Resource already managed by Terraform` during import | It is already in the book. Check with `terraform state list` |
+| A good plan, but the apply says "already exists" | The plan compares the code with the state. It does not search the whole system for things made by hand. Import the thing, or choose another name |
+| A new file called `errored.tfstate` | Terraform changed real things, but could not save the state in the shared place. Keep this file. When the connection works again, upload it with `terraform state push errored.tfstate`, and then delete it |
 
 ---
 
@@ -973,6 +1107,8 @@ Think about step 7. Did you have to remember which workspace you were in? That i
 | Import with a preview | `import { to = ... id = "..." }` then `terraform plan` |
 | Forget a thing but keep it alive | `removed { from = ... lifecycle { destroy = false } }` |
 | Move the state to a new backend | `terraform init -migrate-state` |
+| Share backend settings between folders | `terraform init -backend-config=backend.hcl` |
+| Fill values into a text file | `templatefile("${path.module}/file.tpl", { name = var.name })` |
 | Wait for a lock instead of failing | `terraform plan -lock-timeout=5m` |
 | Remove a stuck lock | `terraform force-unlock LOCK_ID` |
 | Use a local module | `source = "../../modules/web-page"` |

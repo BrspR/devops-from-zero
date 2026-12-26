@@ -128,6 +128,8 @@ And one more thing: **a persistent volume is not a backup.** If a program delete
 
 An **`emptyDir`** is an empty folder that is created together with the Pod. All containers of the Pod can use it. When the Pod goes, the folder goes too.
 
+Each container decides where the folder appears. The app may see it as `/var/log/shop`, and its helper as `/input`. It is still one and the same folder.
+
 It is like a desk in a shared office. You may use it all day, even if you fall asleep for a moment. In the evening it is cleared.
 
 Good for: unpacking a file, a cache, or sharing files between an app and its sidecar. Give it a limit (`sizeLimit`), so that a mistake in one app does not fill the disk of the whole node.
@@ -183,7 +185,7 @@ The price is this small confusion: a PVC without a Pod waits. The event says `wa
 | Access mode | Short | In plain words | Typical storage |
 | :--- | :---: | :--- | :--- |
 | `ReadWriteOnce` | RWO | One **node** may read and write | Normal disks |
-| `ReadOnlyMany` | ROX | Many nodes may read | Shared folders |
+| `ReadOnlyMany` | ROX | Many nodes may read | Shared folders with data that nobody changes, such as a map or a price list |
 | `ReadWriteMany` | RWX | Many nodes may read and write | Network folders, such as NFS |
 | `ReadWriteOncePod` | RWOP | One single **Pod** may read and write | Modern disk drivers (v1.29 and newer) |
 
@@ -241,6 +243,8 @@ It is meant for programs that look after the node itself, such as an agent that 
 * **Static provisioning**: an administrator prepares a disk or an NFS folder, and writes the PV by hand. A PVC that fits is then bound to it. This is still used for old shared folders.
 * **Dynamic provisioning**: the administrator writes one StorageClass. For each PVC, the driver makes the disk and the PV. This is the normal way today.
 
+What if a PVC names no class? Then it gets the default class of the cluster. In `kubectl get storageclass` you recognize it by the word `(default)` behind its name. If no class is the default, such a PVC waits for a disk that somebody made by hand.
+
 When Kubernetes looks for a PV that fits, it compares size, access modes and class.
 
 ### 🔎 Going deeper (optional, skip on first read): the two halves of a CSI driver
@@ -257,11 +261,16 @@ flowchart LR
 
 **In words:** the driver has two parts. The **controller plug-in** works for the whole cluster. It creates and deletes disks, and connects them to nodes. The **node plug-in** runs on every node as a DaemonSet. It formats the disk and mounts it into the Pod.
 
-Earlier, the code for all storage systems was inside Kubernetes ("in-tree"). To repair a mistake for one vendor, everybody needed a new Kubernetes. With CSI, each driver is a separate program.
+Earlier, the code for all storage systems was inside Kubernetes ("in-tree"). To repair a mistake for one vendor, everybody needed a new Kubernetes. A mistake in this code could even disturb the control plane itself. With CSI, each driver is a separate program with its own release dates.
 
 * The controller part usually has small helpers beside it: `csi-provisioner`, `csi-attacher`, `csi-resizer`, `csi-snapshotter`.
 * For each connection between a disk and a node there is an object named `VolumeAttachment`. The attach/detach controller creates it.
 * The node part introduces itself to the kubelet through `csi-node-driver-registrar`. Then the kubelet calls it through a socket under `/var/lib/kubelet/plugins/`. First comes `NodeStageVolume` (format, and mount once for the node), then `NodePublishVolume` (show it in the Pod).
+
+### 🔎 Going deeper (optional, skip on first read): what the disk itself can do
+
+* **HDD and SSD.** An **HDD** (hard disk drive) has spinning plates and a moving arm. It is cheap for large amounts, but each jump to another place takes milliseconds. An **SSD** (solid state drive) has no moving parts, and is many times quicker for small, scattered reads. Databases want an SSD. Old backups are fine on an HDD.
+* **RAID** (redundant array of independent disks) joins several disks into one. Some forms spread the data to be faster. Others keep copies, so that one disk may die without loss. RAID protects against a dead disk only. If you delete a file, it is deleted on all copies.
 
 ### 🔎 Going deeper (optional, skip on first read): file system or raw disk
 

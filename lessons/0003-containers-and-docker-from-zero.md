@@ -78,7 +78,6 @@ The tools that move and run them do not need to know if the program inside is wr
 | Picture | Image | Container |
 | :--- | :--- | :--- |
 | Baking | The cookie cutter | One cookie |
-| Housing | The building plan | A house where people live |
 | Your computer | An installed app | The app, open and running |
 
 You can start ten containers from one image, just as one cutter makes ten cookies. If you bite one cookie, the cutter and the
@@ -198,6 +197,9 @@ Two things follow from this.
 only the last one. This memory is the **build cache**. As soon as one step changes, all steps after it are built again. So we
 put things that rarely change at the top of the Dockerfile, and our own code near the bottom.
 
+The same is true on the way to other computers. Only the sheets that are missing there travel through the network. So a small
+change is sent in a moment. But if one *big* sheet changes in every version, every release sends it again, to every server.
+
 **A warning: a deleted file is still there.** Suppose that step 2 adds a password file, and step 3 deletes it. In the final
 box you do not see it. But sheet 2 still contains it, and anyone with the image can take it out. **Never put a secret into an
 image, not even for a moment.**
@@ -226,6 +228,9 @@ one image today and another tomorrow. Two servers with "latest" may run differen
 A tag is a sticky note. Someone can move it to another image. A **digest** is a fingerprint, such as `sha256:4f3c...`. It is
 calculated from the content, so it can never mean something else. Use clear tags such as `1.0` or a commit hash. Lesson 0006
 says more about digests.
+
+A store can be public or private. From a **public** one, everybody can download. A **private** one asks for a login. The
+programs of your company belong in a private one.
 
 ### 3.5 Ports: a door in the box
 
@@ -276,8 +281,14 @@ Containers on the same network do not need `-p` to talk to each other. You need 
 A container lives as long as its main process. That is the first program it starts. Inside the box it has PID 1. When it ends,
 the container stops. This is not an error. It is the rule.
 
+The main program must stay in the foreground. If it hides itself in the background, as on an old server, the box ends at once. It should also write its messages to the screen, and not to a file inside the box. Then `docker logs` can show them. You need no second program that watches the first one. If it ends, Docker or Kubernetes can start it again.
+
 So give each box one job. The web server is one container. The database is another. Then each one can be started, stopped,
 updated and watched alone.
+
+Many people begin differently. They treat the box like a small server: five programs inside, a login with SSH, and updates by
+hand. Then the box is hard to rebuild, and one sick program is hidden behind four healthy ones. If the box needs an update, build a
+new image.
 
 👉 **Now try 6.7 and 6.8.** Two boxes talk to each other, and then an image travels to a store.
 
@@ -292,6 +303,11 @@ kernel:
 
 On a Linux computer you can prove it. Start a container and run `ps aux` outside. You will find its process in the list, like
 any other.
+
+**Why do normal programs need the kernel at all?** Programs run in a part called **user space**. They may not touch the disk,
+the network card or the memory of others. They must ask the kernel, which runs in its own protected part, **kernel space**.
+So one crashed program does not crash the whole computer. It also shows the weak point of containers: all of them ask the
+*same* kernel.
 
 On macOS and Windows there is no Linux kernel. Docker Desktop starts a small hidden Linux virtual machine, and your containers
 run there. This also explains why it needs memory even when you do nothing.
@@ -888,6 +904,9 @@ docker rm -f registry
 ### 6.9 Clean up (at the very end)
 
 The exercises in Sections 10 and 12 use the files and images from this lab. Do them first, and clean up after them.
+
+Think of the sticky note from 3.4. You build `shop-api:1.0` again, and the note moves to the new image. The old image is still on
+your disk, but now it has no name. In a long list it often appears as `<none>`.
 
 Docker keeps old images, stopped containers and build cache. After some weeks this can fill a disk.
 

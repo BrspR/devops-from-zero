@@ -29,7 +29,7 @@ On Windows, use a WSL terminal. On macOS, all commands work in the normal Termin
 1. **First sitting (Git from zero):** Sections 1, 2, 3.1 and 3.2. Then do 6.1 and 6.2.
 2. **Second sitting (a team):** Sections 3.3 and 3.4. Then do 6.3 and 6.4.
 3. **Third sitting (undo):** Section 3.5. Then do 6.5 and 6.6.
-4. **Fourth sitting (the tools of a pro):** Section 3.6. Then do 6.7 to 6.9, the stories in Section 9, and the exercises.
+4. **Fourth sitting (the tools of a pro):** Sections 3.6, 5.3 and 5.4. Then do 6.7 to 6.9, the stories in Section 9, and the exercises.
 
 You may skip Section 6.10, Section 9a and everything marked "🔎 Going deeper" on the first read.
 
@@ -48,6 +48,7 @@ You may skip Section 6.10, Section 9a and everything marked "🔎 Going deeper" 
 | **origin** | The usual name for the main remote. |
 | **Push / pull** | Send your commits there / get new commits from there. |
 | **Revert** | Undo a commit by adding a new, opposite commit. |
+| **Review** | Another person reads your change before it is merged. |
 | **Merge request** (GitLab) / **pull request** (GitHub) | A question to your team: "May I merge this?" |
 
 ---
@@ -266,6 +267,42 @@ The branch "undo" is the one that you will need most often. Ask yourself one que
 ### 5.3 Small commits or large ones?
 
 Small commits with clear messages are better. "Raise memory of mart-sales to 512Mi" can be reverted alone. "Various changes" cannot. The price is a little more typing.
+
+**One commit does one thing, and so does one merge request.** Suppose that you add a new feature, repair a bug and rename some files on the way. Make three merge requests. Each one is easy to read, and each one can be taken back alone. There is another gain: if you cannot describe the change in one sentence, your plan is not clear yet.
+
+**What does a good message look like?** The first line is a short title, about 50 characters. Then comes an empty line, and then a few sentences: *what* changes and *why*. The *how* is in the change itself, so you do not need to repeat it.
+
+```text
+Raise memory of shop-api to 512Mi
+
+The Pod was killed three times on Monday evening (OOMKilled).
+The highest use in the last 30 days was 410Mi.
+Ticket: SHOP-218
+```
+
+In two years, somebody asks `git blame` why this number is there. Your message is the answer, and that somebody may be you.
+
+**Nobody works tidily from the start.** Your first commits may be called "try", "again" and "now really". That is normal. Tidy them up *before* you share them. The command `git commit --amend` adds your newest change to the last commit and lets you write a better message. On GitLab and GitHub, the option "squash" melts all commits of a merge request into one. After the push, do not amend a commit any more, because it changes the commit.
+
+**What stays out of the repository?** Write a `.gitignore` file at the very beginning. It names files that Git must not look at: passwords and keys, Terraform state, results of a build, downloaded libraries. It is easy on the first day. Later, a secret is already in the history, and then you must replace the secret.
+
+### 5.4 How careful should a team be?
+
+**Let another person look.** Whoever wrote a change sees what they *meant*, and not what is there. A second person sees the mistake, and also learns how this part works. There are three ways:
+
+| Way | Good for |
+| :--- | :--- |
+| A merge request with comments | Nearly everything |
+| Two people at one keyboard (**pair programming**) | Difficult parts, and learning |
+| A meeting that goes through the code line by line | The few parts where a mistake is terrible |
+
+Agree on what the reader looks for: Is it correct? Is it safe? Can I understand it? Leave spaces and commas to a machine. A program that corrects the layout ends many useless discussions. Such quick checks can already run on your laptop before each commit. Git calls this a **pre-commit hook**. The pipeline must repeat them, because a hook on a laptop can be skipped.
+
+**Protect the main branch.** On GitLab and GitHub you can set: nobody pushes directly to `main`; every change needs a merge request, an approval by somebody else and a green pipeline. With GitOps, this rule is the door to your production.
+
+> 🔎 **Going deeper (optional, skip on first read): who really wrote this commit?**
+>
+> The name in a commit is only a text. You set it yourself with `git config user.name`, and Git does not check it. So anybody could write a commit in your name. A **signed commit** closes this gap. You sign it with your private key, and the server shows a mark such as "Verified" if the signature fits your public key. Lesson 0037 explains how a signature works. Some teams demand signed commits on `main`.
 
 ---
 

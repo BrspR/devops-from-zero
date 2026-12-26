@@ -118,6 +118,26 @@ Paloma's payment service, `mart-banking`, runs in one container on one server.
 
 None of this is magic. A person could do every step. Kubernetes does it at 03:00, in seconds, without a bad mood.
 
+### Why do these ideas work so well?
+
+**Speed is only good if the shop stays open.** Everybody can change a program ten times a day if it may be down each time. The real question is: how many changes can you make *while customers keep buying*? Three ideas make this possible:
+
+* **Replace, do not repair.** Each version is a new, complete image. Nobody changes a running copy by hand. So you always know what is inside, and how it was made. And the old image still exists, so the way back is short.
+* **Write the wish, not the steps.** A file that says "three copies" can be read, reviewed and tested before anything happens. You can put two versions side by side, and see the one line that changed. A list of commands tells you how to get from A to B. It rarely tells you how to get back.
+* **Repair without end.** The wish is checked all the time, and not only on the first day. This works in both directions. If a fourth copy appears by mistake, Kubernetes removes it.
+
+There is a quiet gain, too. The hours that nobody spends on repairs can go into the product.
+
+**It also helps the teams.**
+
+* A Service stands between the *copies* of a program and its callers. An **API**, a fixed way to ask a program for something, stands between the *teams*. Behind both, things can change without a meeting.
+* All teams release, check and repair their programs in the same way. A person who knows one service can find their way in the next one.
+* The Kubernetes API is a clear border between two jobs. The people of the *cluster* promise: "What you write here will run." They do not need to know the apps. The people of the *apps* do not need to know the machines. So a small team can look after the clusters of many others.
+
+**You can move.** The same files work on your laptop, in a company cluster, and at most cloud providers. But there is a condition. If your program uses a special database that only one cloud sells, you are tied to this cloud again. Sometimes this is a fair price. Then decide it on purpose.
+
+**You can grow.** The nodes are alike. A new machine joins the cluster, and gets work by itself. But Kubernetes cannot buy a machine for you. In your own building, this may take weeks. So look at the free space *before* the busy season (Lesson 0012).
+
 ### When should you avoid it?
 
 Kubernetes solves the problems of *many* containers on *several* computers. It also brings its own work: updates, security, new
@@ -153,6 +173,8 @@ You never talk to a node directly.
 
 In your practice cluster, one node does both jobs. Lesson 0005 opens the control plane and shows each part.
 
+A cluster can live in three places: on your laptop for practice, at a cloud provider that you pay, or on your own machines. The commands and files are the same. But one practice node hides some things. You cannot see how Pods move to another node when a machine dies. Lesson 0015 builds a small cluster with three nodes for this.
+
 ### 3.2 Pod: the smallest unit
 
 Kubernetes does not run bare containers. It runs **Pods**. A Pod is a thin wrapper around one container, or sometimes a few that must
@@ -172,6 +194,9 @@ You will rarely create a Pod by hand. If it disappears, nobody replaces it.
 
 You create a **Deployment**. It says: "always keep three Pods like this one." It works through a helper, the **ReplicaSet**, which
 counts Pods.
+
+Why several copies at all? If one dies, the others still answer. If more customers come, they share the work. And a long calculation
+can be cut into pieces, one for each copy.
 
 ```
 Deployment  shop-api            "3 copies of version 1.0, please"
@@ -197,8 +222,11 @@ the label `app: shop-api`?"
 
 Think of colours on suitcases at an airport. You do not know each suitcase. You say: "All with a red ribbon belong to us."
 
-This is loose on purpose. Pods come and go, and the ribbon is enough. It also explains a very common mistake: if one letter of the
-label is wrong, nothing is found, and often there is no error message.
+This is loose on purpose. Pods come and go, and the ribbon is enough.
+
+Why not folders, as on a computer? A file can be in only *one* folder. But the same Pod belongs to the app `shop-api`, *and* to the team `sales`, *and* to the test environment. Next year the teams may be different. With labels, you give each Pod several ribbons, and ask for any mixture that you need today.
+
+Labels also explain a very common mistake. If one letter of the label is wrong, nothing is found, and often there is no error message.
 
 👉 **Now try 6.3.** You destroy a Pod, and see it replaced.
 
@@ -251,7 +279,8 @@ No part gives an order to another part. Each one looks at the stored wishes and 
 survives when one part is away for a minute. Lessons 0005 and 0007 follow this path in detail.
 
 **Two kinds of commands.** `kubectl create deployment ...` is an order. It is quick for a test. `kubectl apply -f file.yaml` is a wish in a
-file. The file can be stored in Git, reviewed and repeated. For real work, use files.
+file. The file can be stored in Git, reviewed and repeated. For real work, use files. A file also explains the app to a new colleague: its
+port, its memory, its settings, without reading the program code.
 
 ---
 
@@ -970,6 +999,9 @@ spec:
 | `cpu: 50m` | 50 thousandths of one processor. `1000m` is a whole one |
 | `memory: 64Mi` | 64 mebibytes, about 67 million bytes |
 | `limits.memory: 128Mi` | The upper border. If the program uses more, it is killed and started again |
+
+Behind a `#` you can write a note for people, such as `replicas: 2  # one per server room`. Kubernetes does not read it. Keep such files
+in Git, like the program itself: with a history, with notes, and with a second person who reads each change.
 
 You will see `app: shop-api` in three places: the Deployment's selector, the Pod's label, and the Service's selector. Draw a line between
 them on paper. If all three match, half of all beginner problems disappear.

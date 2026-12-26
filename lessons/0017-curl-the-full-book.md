@@ -591,15 +591,7 @@ curl -s https://paloma.example/banking/v1/x
 
 The message is clear. The gateway asked the login service `mart-auth`, and it said no. So the gateway and the login service both work.
 
-**4. Which station is the problem?** DNS says one address. The team knows the internal address of the gateway, a VIP. They ask it directly:
-
-```bash
-curl -I --resolve paloma.example:443:192.0.2.219 https://paloma.example
-```
-
-If this works, and the normal question does not, the cluster is healthy. The fault is outside: DNS, the firewall, or the internet provider.
-
-**5. Plain HTTP directly to a node.** First find the port, then ask with a `Host` header:
+**4. Plain HTTP directly to a node.** First find the port, then ask with a `Host` header:
 
 ```bash
 k get svc apisix-gateway -n apisix
@@ -608,7 +600,7 @@ curl -I -H 'Host: paloma.example' http://192.0.2.215:<nodeport>
 
 This trick works only without `https`. The name in the certificate check comes from the URL, not from this header.
 
-**6. Certificates from the company's own CA.**
+**5. Certificates from the company's own CA.**
 
 ```bash
 curl --cacert ca.crt https://consul-server.consul.svc.cluster.local:8501/v1/status/leader
@@ -617,13 +609,13 @@ curl -k https://192.0.2.215:6443/version
 
 `--cacert` says "I also trust the office that made this file". This is the clean way. `-k` says "do not check the identity card at all". The conversation is still encrypted, but you do not know with whom you talk. Use `-k` for one quick test, never in a script.
 
-**7. Only IPv4.** Sometimes the newer kind of address, IPv6, is broken, and the command hangs. `-4` avoids it:
+**6. Only IPv4.** Sometimes the newer kind of address, IPv6, is broken, and the command hangs. `-4` avoids it:
 
 ```bash
 curl -4 -I https://registry.k8s.io/v2/
 ```
 
-**8. Log in with user and password, or delete something.**
+**7. Log in with user and password, or delete something.**
 
 ```bash
 curl -u admin https://nexus.example/service/rest/v1/repositories
@@ -703,20 +695,6 @@ This is a dictionary, not a text. Look things up when you need them.
 | `--compressed` | Request gzip/brotli compression and decode it automatically | Comparing compressed vs raw size |
 | `-A 'agent'` | Spoof the `User-Agent` header | Checking if a WAF blocks default `curl/8.x` |
 | `--http1.1` / `--http2` | Force HTTP/1.1 or HTTP/2 | Isolating HTTP/2 framing bugs behind APISIX |
-
-### 🔎 Going deeper (optional, skip on first read): rare but useful
-
-```bash
-curl -s -D - -o /dev/null https://example.com       # headers of a normal GET, without the body
-curl -sI --compressed https://example.com           # does the server compress its answer?
-curl -A 'Mozilla/5.0' -I https://example.com        # introduce yourself as a browser
-curl -x http://127.0.0.1:8080 -I https://example.com  # go through a proxy (a middleman)
-curl --noproxy '*' -I http://10.0.0.5               # ignore the proxy settings of this computer
-curl -T backup.tar.gz -u admin https://nexus.example/repository/raw/backup.tar.gz  # upload a file
-curl -F 'file=@doc.pdf' https://shop.example.com/upload  # upload like a form in a browser
-curl --http1.1 -I https://example.com               # use the older version of HTTP
-curl -C - -fLO https://example.com/big.tar.xz       # continue a broken download
-```
 
 ---
 

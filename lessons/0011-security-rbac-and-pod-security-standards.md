@@ -50,6 +50,8 @@ You can already run apps, store data and connect Pods. Now we lock the doors. Yo
 | **Least privilege** | Give only the rights that are really needed |
 | **securityContext** | The part of a Pod that limits what its programs may do |
 | **PSS** and **PSA** | Pod Security Standards (three levels of strictness) and Pod Security Admission (the guard who checks them) |
+| **Threat modeling** (optional) | Thinking about possible attacks before you build |
+| **Supply chain** (optional) | Everything that you bring in to make your program: libraries, base images, build servers |
 
 ---
 
@@ -97,6 +99,7 @@ Everywhere. Paloma is our example company, a "buy now, pay later" shop (Lesson 0
 1. **One image for all places.** The same image runs in test and in production. Only the settings differ. (This idea is part of a well-known list of rules for apps, the *12-Factor App*.)
 2. **Small damage.** A stolen token opens one small door, and not the whole house. The size of the possible damage is called the **blast radius**.
 3. **Several walls.** If one protection fails, the next one still stands. This is called **defense in depth**.
+4. **Fewer accidents.** Most harm is not done by thieves. A tired colleague types a delete command in the wrong window. If this person has no right to delete there, nothing happens.
 
 ### When is strict too strict?
 
@@ -115,7 +118,9 @@ You want a friendlier greeting in the test shop. Should you build a new image fo
 * A **ConfigMap** holds normal settings: a port, the name of a database server, or a whole file such as `nginx.conf`.
 * A **Secret** holds confidential values: passwords, tokens, private keys, or the login for an image registry.
 
-Both are lists of names and values.
+Both are lists of names and values. A Secret also has a **type**, a label that says what is inside. `Opaque` is the normal type and means "any values". `kubernetes.io/tls` holds a certificate with its key, and `kubernetes.io/dockerconfigjson` holds the login for an image registry. For the special types, Kubernetes checks that the needed names are there.
+
+The values need not be text. A Secret stores every value as Base64, so it can also hold a file such as a key store. A ConfigMap has the extra field `binaryData` for this.
 
 > ⚠️ **Base64 is not encryption.** If you look at a Secret, you see something like `cHJhY3RpY2Utb25seQ==`. That looks secret. But it is the same text in another alphabet. Anybody can turn it back in one second. You will do it yourself in 6.4.
 
@@ -127,7 +132,7 @@ There are two main ways.
 
 **Way 1: environment variables.** The value becomes a variable such as `GREETING`. With `env` you pick one key. With `envFrom` you take all keys at once.
 
-**Way 2: files.** The ConfigMap appears as a folder. Each key is a file. For Secrets, this folder is in memory (`tmpfs`), so the password does not reach the disk of the node.
+**Way 2: files.** The ConfigMap appears as a folder. Each key is a file. If you change the ConfigMap, the kubelet prepares a complete new set of files, and then swaps the whole set at once. So the program never sees half of a change. For Secrets, this folder is in memory (`tmpfs`), so the password does not reach the disk of the node.
 
 (You can also use a variable in the start command, in `args`. It behaves like way 1.)
 
@@ -141,10 +146,17 @@ There are two main ways.
 
 `subPath` means "put only this one file into an existing folder". It is useful, but you pay with a restart after each change.
 
-**Two more things to know:**
+Why not always mount the folder? Because a mounted folder hides everything that the image had in the same place. If the program needs its other files there, use `subPath`, or mount your folder in a new place and tell the program where to look.
+
+**How do you change a ConfigMap?** Change the file in Git and apply it. If you made it with `kubectl create --from-file`, add `--dry-run=client -o yaml` to the same command, and pass the result with a pipe to `kubectl apply -f -`. `kubectl edit` also works, but then nobody finds the change in a file.
+
+`--from-file` takes more than one file. Repeat it for each file, or name a folder: `--from-file=./settings`. Then each file in the folder becomes one key.
+
+**Three more things to know:**
 
 * `immutable: true` locks a ConfigMap or Secret for ever. For a change, you create a new one, such as `shop-config-v2`. This protects you from accidental edits. It also saves work for the API server, because the kubelets do not need to watch the object.
 * `imagePullSecrets` names a Secret with the login for a private registry. The kubelet needs it to download the image (Lesson 0006).
+* A ConfigMap or a Secret may hold at most 1 MiB. A name inside it may use letters, digits, `-`, `_` and `.`. Because the name can become a file, choose one that makes sense as a file, such as `nginx.conf`.
 
 👉 **Now try 6.1 to 6.4.**
 
@@ -179,9 +191,11 @@ The name "Unauthorized" for 401 is confusing, because it is really about *authen
 * A **client certificate**. This is a file that the cluster has signed. The name in it is the user name. It is like a printed ID card: easy to make, and hard to cancel. Kubernetes has **no list of cancelled certificates**. A stolen one works until it expires.
 * A **login service** of the company (the technical name is OIDC, OpenID Connect). You log in as with your mail. If somebody leaves the company, you close one account. This is the better way for a team.
 
+A robot outside the cluster, such as a pipeline, also needs a proof of its own. Do not lend it the login of a person.
+
 **Programs.** A program in a Pod uses a **ServiceAccount**. This one *is* a real object, and it lives in a namespace. Its full name is `system:serviceaccount:NAMESPACE:NAME`.
 
-The proof of a ServiceAccount is a **token**. Before v1.24, Kubernetes created a token that never expired for each ServiceAccount, and stored it as a Secret. That was dangerous. Today, the kubelet asks for a short-lived token and puts it into the Pod as a file (since **v1.22**). The permanent Secret is not created any more (since **v1.24**). It is renewed regularly, and it becomes invalid when the Pod is deleted.
+The proof of a ServiceAccount is a **token**. Before v1.24, Kubernetes created a token that never expired for each ServiceAccount, and stored it as a Secret. That was dangerous. Today, the kubelet asks for a short-lived token and puts it into the Pod as a file (since **v1.22**). It is renewed regularly, and it becomes invalid when the Pod is deleted. The permanent Secret is not created any more (since **v1.24**).
 
 Every Pod gets such a token, even if it never talks to Kubernetes. A web shop does not need it. So switch it off with `automountServiceAccountToken: false`. What is not there cannot be stolen.
 
@@ -210,6 +224,8 @@ A role contains rules. Each rule is like a sentence: *"You may **get** and **lis
 **A very useful combination.** A `RoleBinding` may point to a `ClusterRole`. Then the list of rights comes from the ClusterRole, but it is valid **only in the namespace of the binding**. Kubernetes brings some ready lists with it: `view` (read, but no Secrets), `edit`, `admin` and `cluster-admin` (everything). So "Noor may read everything in `mart-app`" is one RoleBinding to `view`.
 
 **Things without a namespace.** Nodes, PersistentVolumes and namespaces themselves belong to the whole cluster. A RoleBinding can never open them. You need a `ClusterRoleBinding`.
+
+**Avoid the star.** In a rule, `"*"` means "everything". It also covers resources that do not exist yet, such as the ones of the next operator that you install. Write down the names instead. Be extra careful with `secrets`: a person who may read them may use every password in them.
 
 **Three verbs that you should never give away lightly**: `escalate`, `bind` and `impersonate`. With them, a person can give themselves more rights, or act as somebody else.
 
@@ -292,13 +308,30 @@ You can change this on the control plane with a file called `EncryptionConfigura
 * In a client certificate, the field **`CN`** (Common Name) becomes the **user name**. The field **`O`** (Organization) becomes the **group**. `CN=noor` means user `noor`.
 * The group **`system:masters`** goes around RBAC completely. No rule can stop it. Before v1.29, the file `admin.conf` belonged to this group. A stolen copy was a disaster until it expired. Since **v1.29**, `kubeadm` puts `admin.conf` into the group `kubeadm:cluster-admins`. Its rights come from a normal ClusterRoleBinding, so you can remove them. Only `super-admin.conf` still has `system:masters`. Keep it in a safe, and use it for emergencies.
 * The token of a Pod is a **JWT** (JSON Web Token). The kubelet gets it from the **TokenRequest API**. It is bound to the name and the UID of the Pod. It contains an issuer (`iss`) and an audience (`aud`). Default `kubeadm` clusters all use the same two texts. So the only thing that separates your clusters is the key in `sa.key`. Never copy it from one cluster to another.
+* Old versions had a second, open port of the API server without any login. It has been removed. Today everything goes over HTTPS.
 * The kubelet renews the token file after a part of its life, often about once an hour. A program must read the file again. For old programs that do not, the API server accepts the token longer, up to one year (`--service-account-extend-token-expiration`, on by default).
 
 ### 🔎 Going deeper (optional, skip on first read): more about gates 2 and 3
 
 **Authorizers.** Production clusters use `--authorization-mode=Node,RBAC`. The **Node** authorizer is for kubelets. A kubelet may read only the Secrets of Pods on its own node. The admission plugin **NodeRestriction** also stops a stolen node from changing the labels of other nodes.
 
+**Who has which rights?** With `kubectl auth can-i --list` you see your own rights. For a whole cluster, small extra tools draw a map or a table of all roles, for example `rback` or `rakkess`. Look at this map from time to time, and remove what nobody needs. Give rights for a short repair only for this time.
+
 **Not only objects.** A ClusterRole can also allow addresses that are not objects, such as `/healthz`.
+
+**Give rights to groups, not to single people.** Bind the group `shop-team` once. When somebody joins or leaves, you change the group in the login service, and no file in the cluster. Some companies go further: nobody is in the group of the admins all day. You ask for it, and you are in it for one hour.
+
+**Begin early.** Rights are easy to set up on an empty cluster. After a year, nobody knows any more which program needs what.
+
+**Verbs and HTTP.** Behind each verb is a normal HTTP request: `create` is a `POST`, `get` and `list` are a `GET`, `update` is a `PUT`, `patch` is a `PATCH`, and `delete` is a `DELETE`.
+
+**The built-in roles repair themselves.** At each start, the API server puts missing rights back into roles such as `view` or `cluster-admin`. So do not change them. Make your own role. (The annotation `rbac.authorization.kubernetes.io/autoupdate: "false"` on a role switches this off.)
+
+**Roles that are put together.** A ClusterRole can have an `aggregationRule`. It collects the rules of all ClusterRoles with a certain label. This is how a new operator can add its own objects to `view` and `edit`: it brings a small role with the label `rbac.authorization.k8s.io/aggregate-to-view: "true"`.
+
+**Requests without a name.** A caller who shows no proof belongs to the group `system:unauthenticated`. By default, this group may see almost nothing: the version and the health of the API server. If strangers can reach your API server, you can switch such calls off with `--anonymous-auth=false`. First check that your health checks do not need them.
+
+**Rights in Git.** Keep roles and bindings as files, like everything else. `kubectl auth reconcile -f rights.yaml` is made for them. It adds what is missing, and it can also exchange a binding that points to another role.
 
 **The order in admission:**
 
@@ -330,7 +363,7 @@ You can change this on the control plane with a file called `EncryptionConfigura
 | `hostPath: /etc/kubernetes/pki` | The keys of the cluster |
 | `hostPath` to the socket of the container runtime, such as `/var/run/docker.sock` | Can start any container, also a privileged one |
 
-**seccomp** (Secure Computing Mode) filters *system calls*. These are the questions that a program asks the kernel. The normal profile blocks several dozen that a web app never needs, such as `reboot` or `kexec_load` (start another kernel).
+**seccomp** (Secure Computing Mode) filters *system calls*. These are the questions that a program asks the kernel. Linux knows several hundred of them, and a normal app needs only a small part. The normal profile blocks several dozen that a web app never needs, such as `reboot` or `kexec_load` (start another kernel).
 
 **AppArmor** (Ubuntu, Debian) and **SELinux** (Red Hat family) are **Linux Security Modules**. They limit which files and sockets a process may touch, even if it is root. The field `appArmorProfile` exists since **v1.30**, and AppArmor support is stable since **v1.31**. Older versions used an annotation. For SELinux, the field is `seLinuxOptions`.
 
@@ -369,6 +402,40 @@ These tools are around Kubernetes, and not part of it.
 | **I** | **Information disclosure**: data gets out | Secrets from a backup or a log. A Pod asks the metadata service of the cloud (`169.254.169.254`) for passwords | Encryption at rest, tight rights on `secrets` and `pods/log`, NetworkPolicy, encrypted traffic between nodes |
 | **D** | **Denial of service**: nothing works | One Pod eats all the memory. Too many requests for the API server | Requests, limits and quotas (Lesson 0012), and *API Priority and Fairness*, the queue system of the API server |
 | **E** | **Elevation of privilege**: small rights become big rights | A privileged Pod breaks out. A user with `bind` makes themselves an administrator | Level `restricted`, seccomp, no `escalate`, `bind` or `impersonate` |
+
+**How do you use such a list?** This work is called **threat modeling**. You do it *before* you build, and again after each big change. Draw the parts of the system, and ask three questions for each part:
+
+1. What could go wrong here?
+2. How big would the damage be?
+3. What do we do against it?
+
+Each letter is the opposite of something good. In the same order: proof of identity, unchanged data, a trace of each action, secrecy, being reachable, and limited rights.
+
+**Three details for the table:**
+
+* *A false node.* If a stranger can join a machine to your cluster, Kubernetes may send Pods with secrets to it. So join tokens must be short-lived.
+* *A diary that nobody can change.* Some storage systems can lock a file after the first writing. The technical name is **WORM**, "write once, read many". Audit logs belong there.
+* *The metadata service.* Most Pods never need `169.254.169.254`. A NetworkPolicy for outgoing traffic can close this way.
+
+### 🔎 Going deeper (optional, skip on first read): from the first line of code to the running program
+
+Attackers do not only knock at your front door. They also poison what you *bring in*: a library, a base image, a build server. All of this together is called the **software supply chain**. Think of a restaurant: the kitchen may be clean, but who checked the vegetables?
+
+```
+Code ──> Build ──> Scan ──> Sign ──> Registry ──> Check the signature ──> Run ──> Watch
+```
+
+**In words:** each step hands its result to the next one, and each step has its own check.
+
+1. **Build on few, approved base images.** One team keeps two or three small images up to date. All others build on them. Then a hole is repaired once, and not in fifty places. Some companies also sell or publish hardened images with very few known holes.
+2. **Scan** in the pipeline, and again later. An image that was clean in May can have known holes in June, without any change.
+3. **Sign.** The pipeline signs the digest of the image with a private key. The signature lies next to the image in the registry. Cosign belongs to a project named **Sigstore**.
+4. **Check at the door.** A guard in the cluster has the public key. An image without a valid signature is refused at gate 3, also for an administrator.
+5. **Watch.** Some holes are unknown to everybody until the first attack. This is called a **zero-day**. No scan finds it. Then only strange behaviour gives it away, and a watchman such as Falco is your last line.
+
+A signature proves *who* built the image, and that nobody changed it. It does not prove that the program is free of mistakes.
+
+**How thick should the wall around a Pod be?** All containers of a node share one kernel. For your own apps, the settings in 3.6 are a good wall. If strangers may run *their* code in your cluster, this is not enough. Then use a runtime with a second wall, such as gVisor or Kata Containers. You choose it with a `RuntimeClass` (Lesson 0006).
 
 ---
 

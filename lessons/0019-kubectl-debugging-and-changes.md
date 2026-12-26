@@ -392,6 +392,8 @@ More switches that you will like:
 * `-c NAME`: choose one container, if the Pod has several.
 * `-l app=web`: logs of all Pods with this label. Without `--tail`, this shows only ten lines for each Pod.
 
+Some ready-made programs also write something useful into their log at the very first start: a login token, or a first password. So if a new tool asks you for a password that nobody gave you, look there. Then change it, because everybody who may read the log can read it, too.
+
 There is also a command `k attach`. It connects your keyboard and screen to the *main* process of the container. Be careful: if you press `Ctrl+C` there, the program itself may stop. With `k logs -f`, `Ctrl+C` ends only your watching. So use `logs`.
 
 ### 6.3 No log at all: the exit code
@@ -499,6 +501,8 @@ k exec -i deploy/web -n shop -- wc -l < nginx.conf
 ```
 
 **What you should see**: the number of lines. Without `-i`, the file never arrives at the program, and you see `0`. You need this when you send an SQL file to a database.
+
+To put a file *into* a container, turn `k cp` around: first the file, then the Pod, as in `k cp ./test.txt shop/<pod-name>:/tmp/test.txt`. This is fine for a test. It is not a way to change a program: the next Pod does not have your file.
 
 ### 6.5 A sealed container: debug
 
@@ -615,6 +619,14 @@ k rollout status deploy/web -n shop
 
 **What you should see**: `deployment.apps/web configured`, and finally `deployment "web" successfully rolled out`.
 
+**Look at the Deployment itself.** It tells you a lot about an update:
+
+```bash
+k describe deploy web -n shop
+```
+
+**What you should see**: near the end, two lines, `OldReplicaSets` and `NewReplicaSet`. After a finished update, all Pods belong to the new one. *During* an update, both lines have Pods. Above them stand the `Conditions`, such as `Available` and `Progressing`. If an update is stuck for too long, `Progressing` becomes `False`. The events at the bottom show each step up and down.
+
 ### 6.8 Make a mistake, and undo it
 
 **Step 23.** Set an image that does not exist. We do this on purpose.
@@ -655,9 +667,11 @@ k rollout status deploy/web -n shop
 k rollout history deploy/web -n shop
 ```
 
-**What you should see**: a list of revision numbers. `undo` goes back exactly one step. That is not always "the last good version". To choose one yourself, add `--to-revision=` and a number from this list.
+**What you should see**: a list of revision numbers. `undo` goes back exactly one step. It also works in the middle of an update: the new Pods leave in the same careful way. One step back is not always "the last good version". To choose one yourself, add `--to-revision=` and a number from this list.
 
 Do you miss a number? `undo` used that old version again and gave it a new number at the end. So an old number can disappear. If you ask for it, you read `unable to find specified revision`. Always look at the list first.
+
+A bare number says little. To see what is inside, for example which image, add it to the question: `k rollout history deploy/web -n shop --revision=1`. Use a number from your own list.
 
 ### 6.9 Small changes: restart, scale, patch, edit, wait
 
@@ -672,6 +686,8 @@ k rollout restart deploy/web -n shop
 ```bash
 k scale deploy/web --replicas=1 -n shop
 ```
+
+⚠️ **Write the new number into the file, too.** Imagine this evening: the shop is slow, and you scale from 5 to 10 copies by hand. All is well. A week later, a colleague changes the image in the file and applies it. In the file there is still `replicas: 5`. Half of the Pods disappear, in the middle of a busy day. So a command is good for the emergency. After it, change the file, and let a colleague read the change.
 
 **Patch.** Change one field. The text after `-p` is a small piece of the object, written as JSON.
 
@@ -710,6 +726,42 @@ k create deploy test-web --image=nginx:1.27-alpine --dry-run=client -o yaml > te
 ```
 
 **What you should see**: a new file with a complete Deployment. Nobody writes YAML from memory every time.
+
+**Label.** `k label` adds a label to an object, and `k annotate` adds an annotation in the same way. To remove one, write its name with a minus at the end. The first command adds a label, and the second removes it:
+
+```bash
+k label deploy web -n shop team=sales
+```
+
+```bash
+k label deploy web -n shop team-
+```
+
+**Quarantine a sick Pod.** One of your two Pods behaves strangely. If you delete it, all traces are gone. There is a better way: change its label. Then the ReplicaSet no longer counts it, and starts a fresh one. The Service no longer sends visitors to it. But the sick Pod still runs, and you can examine it in peace.
+
+First find the names, and choose one Pod:
+
+```bash
+k get po -n shop -l app=web
+```
+
+```bash
+k label po <pod-name> -n shop app=web-sick --overwrite
+```
+
+```bash
+k get po -n shop --show-labels
+```
+
+**What you should see**: the other patients, and three Pods whose names begin with `web`. Two of them have `app=web`, and one of these is only some seconds old. Your chosen Pod has `app=web-sick`. Without `--overwrite`, `kubectl` refuses to change a label that already has a value.
+
+Now you could use `exec`, `logs` and `debug` on it. Nobody owns this Pod any more, so nobody will clean it up. When you have finished, delete it yourself. `kubectl` does not ask "Are you sure?" before it deletes, so read the name twice:
+
+```bash
+k delete po <pod-name> -n shop
+```
+
+**If you ever must repair something inside a running container**, because the shop is on fire: do it, and write down each step. As soon as the fire is out, put the same change into the image or the files, and roll it out. Otherwise the next release silently brings the old mistake back.
 
 ### 6.10 Take a server out of service
 

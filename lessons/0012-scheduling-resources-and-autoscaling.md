@@ -105,6 +105,12 @@ At Paloma, it was the front door. The gateway APISIX, through which every custom
 * **Failures are planned.** The copies are on different nodes. If one node dies, the others go on.
 * **Maintenance is boring.** You empty a node, and customers notice nothing.
 
+### What does it save?
+
+**Utilisation** is what you really use, divided by what you have paid for. A computer with four cores that uses one of them has a utilisation of 25%. A computer that does almost nothing costs nearly as much as a busy one. So it pays to put several programs on one node. The numbers in this lesson make this possible without a fight.
+
+**A common pool is easier to plan.** Three teams each buy their own servers. Each team must buy enough for its own best day. But the best days are rarely the same. If all three share one cluster, you only plan for the *sum*, and the sum is much steadier than each single part. One team's quiet week helps another team's busy one.
+
 ### When should you be careful?
 
 * **Autoscaling does not help a database that has one writer.** More copies do not make it write faster (Lesson 0029 explains this).
@@ -131,6 +137,8 @@ resources:
 
 **The units.** `100m` is a tenth of a processor core. `1` is a whole one. For memory, use `Mi` and `Gi`, with a capital letter and the small `i`. (Without the `i`, `M` means a slightly smaller unit. And a small `m` would be a thousandth of a byte. This is a famous typing mistake.)
 
+Some nodes have special parts, such as a graphics card (**GPU**) for machine learning. Such parts can be booked, too. A small extra program on the node must first announce them. Then you ask for whole pieces, for example `nvidia.com/gpu: 1`.
+
 **The request** is used by the scheduler. It adds up all requests on a node, and compares the sum with **Allocatable**. This is the size of the node, minus a part for the system itself. The scheduler *never* looks at the real use. So a node can be "full" although it is almost asleep:
 
 ```text
@@ -144,6 +152,7 @@ In words: the upper bar shows the bookings, and the lower bar shows the real use
 **The limit** is used by Linux on the node, all the time while the container runs. What happens at the limit depends on the kind:
 
 * **CPU: it becomes slower.** Processor time can be shared in small pieces. At the limit, the container must wait for its next piece. This is called **throttling**. Nothing crashes.
+  Below the limit, free processor time is shared in the ratio of the *requests*. Example: a node has two free cores, and two programs want everything. One has requested `100m`, the other `300m`. The first one gets about half a core, the second one about one and a half. So a request also decides how large your piece is on a busy day.
 * **Memory: it is killed.** You cannot give somebody "slower memory". So Linux ends the program. You see `OOMKilled` and the exit code `137` (Lesson 0007).
 
 👉 **Now try 6.1 and 6.2.** You book far too much, and the Pod waits.
@@ -203,7 +212,7 @@ You have already met such a sign without knowing it. The control plane nodes of 
 
 **3. Spread: "Not all in the same place."**
 
-If all copies run on one node, and this node dies, all copies are gone. There are two tools:
+If all copies run on one node, and this node dies, all copies are gone. The scheduler tries to share the copies of one program among the nodes. But this is only a soft wish. And once a Pod has its place, the scheduler never moves it. If you need a promise, there are two tools:
 
 * **Pod anti-affinity**, strict (`required`): never two on the same node. With four copies and three nodes, the fourth copy waits forever.
 * **Topology spread constraints**: "Share them equally." `maxSkew: 1` means that the fullest and the emptiest node may differ by one copy at most. This also works with many copies.
@@ -241,6 +250,8 @@ Four things must be there. If one of them is missing, nothing happens:
 2. **A CPU request in the Pod.** The percent value means "percent *of the request*", not of the node. Without a request, there is nothing to divide by. The HPA then shows `<unknown>`.
 3. **A minimum and a maximum.** The maximum protects you from an endless bill, and from a full cluster.
 4. **Room on the nodes.** The HPA adds Pods, not nodes. If the cluster is full, the new Pods stay `Pending`.
+
+CPU is a good signal when more requests mean more calculation. It is a poor signal for a program that mostly waits for a database. Its CPU stays low, although guests are waiting. For such a program, take another number, for example the length of the queue.
 
 It is quick to add and slow to remove. Before it goes down, it waits five minutes by default. Otherwise the number would jump up and down all the time.
 

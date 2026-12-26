@@ -275,6 +275,8 @@ spec:
 
 If your values say `replicaCount: 4`, Helm writes `replicas: 4`. That is the whole trick.
 
+Plain YAML cannot do this. It only describes data. It has no way to say "put a value from outside here", "repeat this for each name" or "only if monitoring is on". Templates add exactly these three things.
+
 **Who wins when a setting appears twice?** Helm reads the settings in this order. The later one wins:
 
 1. The defaults inside the chart.
@@ -353,6 +355,10 @@ GitOps uses a different ending. The pipeline never touches the cluster. It only 
 
 Read it from left to right, and then down. The first line is Lesson 0013. The second and third lines are new. Notice that there are often **two** repositories: one with the program code, and one with the YAML files. The second one is called the *manifests repository*.
 
+Why two? A small project can keep both in one place. In a larger one, building and running are two different jobs. A new number of copies should not start a new build. And not everybody who writes code may change production.
+
+On this way, each merged change soon reaches production, perhaps before the whole feature is ready. So new code is often switched *off* by a feature flag (Lesson 0013). Then developers can add their work to the main branch every day, and need no long separate branch. Turning it on is then a small, reviewed change of a setting. If it causes trouble, you turn only this one feature off. The other repairs in the same version stay.
+
 Who writes the new tag into Git? Either the last job of the pipeline, or a helper called **ArgoCD Image Updater**. It watches the registry and makes the commit.
 
 Secrets need extra care here. A Kubernetes Secret in YAML is only encoded, not encrypted. Everybody can read it. Do not put one into Git. Use a tool such as External Secrets Operator (it fetches secrets from a safe), Sealed Secrets or SOPS (both store them encrypted). Lesson 0011 explains them.
@@ -369,7 +375,13 @@ Secrets need extra care here. A Kubernetes Secret in YAML is only encoded, not e
 2. **Compare** it with the real state of the cluster.
 3. **Repair** the difference, or report it.
 
+So the files are the truth, and the cluster is only their mirror. This also protects you from a cluster that nobody can build again. Such clusters grow slowly: a file from a blog here, a quick command there. After two years, it is as fragile as a server that ten people repaired by hand.
+
+Files in Git also help people who work at the same time. Two colleagues change the same line? Git shows the conflict, and they talk. With commands typed straight into the cluster, the second one wins, and the first one never hears about it.
+
 You know this pattern from Lesson 0005. Kubernetes controllers do the same with Pods. A thermostat does it with room temperature. ArgoCD does it with Git.
+
+**When may you call it GitOps?** Four things must be true. The files describe the *result*, and not the steps. They live in Git, with their whole history. A tool fetches them by itself. And the tool keeps comparing, all day long. Many pipelines miss the last point. They work when somebody pushes a commit, and then they sleep. If a person changes the cluster by hand, such a pipeline does not notice it.
 
 ```
         ┌───────────── Git repository ──────────────┐
@@ -540,10 +552,16 @@ A program in a container should write its log to the screen, not to a private fi
 
 There is one catch. When the Pod is deleted, its logs disappear too. For real systems, a small collector runs on every node. It reads all log files and sends them to a central store. Then you can search all programs in one place, even after a Pod is gone.
 
-Two habits make logs useful:
+Four habits make logs useful:
 
 * **Write structured logs.** A line such as `{"level":"error","order":"A17","msg":"card rejected"}` is easy for a machine to search. The format is called JSON.
 * **Never log secrets.** No passwords, no tokens, no card numbers. Logs are copied to many places and kept for a long time.
+* **Give each line a level.** The level says how serious it is. From small to large: `trace` (each step), `debug` (details for a search), `info` (normal events, such as "order paid"), `warn` (strange, but it still works), `error` (one thing failed), `fatal` (the program cannot go on). In production, most teams keep only `info` and above. To search for a fault, you can lower the limit to `debug` for a short time.
+* **Give each line its context.** The time, the part of the program, the request, the order number. Then each line tells a small story by itself. Many logging libraries let each part of a program have its own name and its own level. So you can make one noisy part quiet, and one suspicious part talkative.
+
+When a program fails, its log often shows a **stack trace**. This is a list of the functions that were running, one inside the other, with the file and the line. Look for the first line that belongs to *your* code. The fault is often there.
+
+Logs have a second life after the repair. Security people use them as a trail: who did what, and when?
 
 #### Traces
 
@@ -567,6 +585,14 @@ Each bar is one piece of work. Longer means slower. The database bar is almost a
 >
 > Add the trace ID (or a *correlation ID*, which is the same idea with another name) to each log line. Then you can jump from a slow trace directly to the matching log lines of all services.
 
+> 🔎 **Going deeper (optional, skip on first read): questions that nobody has thought of**
+>
+> A dashboard answers questions that you knew before. "How many errors?" "How much memory?" In a large system with many services, most hard faults are new. Nobody has a chart for them. **Observability** means more than having charts. It means that you can ask your running system *new* questions, without changing the code first.
+>
+> For this, programs write one wide **event** for each request: a record with many fields, such as the path, the version, the server, the customer number, the time in the database. In a metric, a label with millions of values is a mistake. In an event store it is allowed, and it is the whole point.
+>
+> The search then goes step by step. Some requests are slow. What do they have in common? They all have the same path. And within this path? They all belong to one customer. Open one of these requests as a trace: 95% of the time is one database query. Each answer gives you the next question.
+
 **Now try it.** Part D in Section 6 shows you real metrics of your own cluster.
 
 ### 🔎 Going deeper (optional, skip on first read): the monitoring machinery
@@ -585,7 +611,7 @@ Each bar is one piece of work. Longer means slower. The database bar is almost a
 
 **Label values must stay few.** Each combination of labels is a separate line of numbers. If you use the customer number as a label, you create millions of lines, and Prometheus runs out of memory. This is called *high cardinality*.
 
-**The log path.** The container runtime writes to `/var/log/pods/<namespace>_<pod>_<uid>/`. The kubelet starts a new file when one becomes too big, and deletes old ones (`containerLogMaxSize`, `containerLogMaxFiles`). A collector such as **Fluent Bit** (small) or **Fluentd** (more plugins) reads the files and adds the Pod name and labels. The store can be:
+**The log path.** The container runtime writes to `/var/log/pods/<namespace>_<pod>_<uid>/`. The kubelet starts a new file when one becomes too big, and deletes old ones (`containerLogMaxSize`, `containerLogMaxFiles`). This is called **log rotation**. On an ordinary Linux server, the tool `logrotate` does it: it renames the old file, compresses it, and deletes the oldest one. A collector such as **Fluent Bit** (small) or **Fluentd** (more plugins) reads the files and adds the Pod name and labels. The store can be:
 
 * **Loki**: indexes only the labels. Cheap, but slow for a free text search over a long time.
 * **OpenSearch or Elasticsearch**: indexes every word. Fast search, but it needs much more memory and disk.

@@ -30,7 +30,7 @@ On Windows, use a WSL terminal. On macOS, all commands work in the normal Termin
 1. **First sitting (the base):** Sections 1, 2 and 3.1. Then do 6.1 to 6.3.
 2. **Second sitting (test and production):** Sections 3.2 and 3.3. Then do 6.4 to 6.6.
 3. **Third sitting (into the cluster):** Do 6.7 and 6.8.
-4. **Fourth sitting:** Section 3.4, the stories in Section 9, and the exercises.
+4. **Fourth sitting:** Sections 3.4 and 3.5, the stories in Section 9, and the exercises.
 
 You may skip Sections 6.10 and 6.11, Section 9a and everything marked "🔎 Going deeper" on the first read.
 
@@ -186,6 +186,37 @@ flowchart TD
 In words: the developer changes only the code (1). The pipeline makes an image out of it (2) and stores it (3). A robot, the Image Updater, notices the new tag (4). It writes the tag into the manifests repository, at the line `newTag` (5). ArgoCD sees the commit, renders the YAML, and sends it to the cluster (6). Kubernetes replaces the Pods one after the other (7).
 
 So there are **two repositories**: one with the code, and one with the manifests. As an operator, you mostly work in the second one. And you leave the line `newTag` alone. It belongs to the robot.
+
+### 3.5 Folders, versions and stages
+
+**One folder for each service.** Suppose that a shop has three services: the web page, the payments and the receipts. Each one gets its own folder, as `receipt` does in this lesson. Today one team cares for all of them. Later, a second team can take over one folder, and nobody must sort files. Do this at the beginning. Moving files later is work that nobody finds time for.
+
+**One object in one file.** The file name says what is inside: `receipt-deployment.yaml`, or `deployment.yaml` in the folder `receipt`. Several objects in one file are fine only if they are really one thing.
+
+**Stages.** A change travels through several stages before all customers see it:
+
+| Stage | Who uses it? | What do you expect? |
+| :--- | :--- | :--- |
+| Newest commit | Nobody yet | It may be broken |
+| Development | Developers | Automatic tests were green |
+| Staging | Testers | It changes only if a fault is found |
+| Canary | A few customers | It meets real traffic |
+| Release | Everybody | The current version |
+
+Many teams do not need all five. The important thought is another one: **a stage is not a copy of all files. A stage only points to a version.** If you kept separate files for each stage *and* each version, you would soon have thirty folders, and nobody could compare them. So there are two separate movements. First you make a new version. Then you move the pointer of a stage to it.
+
+For the development stage, a robot can move the pointer. It tests the newest commit, for example every hour. If the tests are green, the pointer moves forward. So developers are always close to the newest state, but never on a broken one.
+
+**Where do the versions live?** There are two ways:
+
+* **Tags and branches in Git.** You mark the state with a tag, such as `v1.0`. The folders stay simple. To repair an old version, you make a branch at the tag and copy the repair to it (`git cherry-pick`, Lesson 0021).
+* **A folder for each version**, `v1/` and `v2/`. You see all versions side by side, and one merge request can repair several of them. But there are many almost equal files.
+
+Both ways work. Choose one, and stay with it.
+
+⚠️ **Repair every version that still runs, or that you may go back to.** A common mistake: the repair goes only into the newest version. A week later, you must go back one version, and the old fault is there again.
+
+In this lesson, each overlay is one stage. The line `newTag` is its pointer to a version of the program.
 
 ---
 
@@ -1400,6 +1431,7 @@ Use your folder `~/write-lab/receipt`, and the cluster `write` for number 5. If 
 1. What belongs into the base, and what belongs into an overlay? Give one example for each.
 2. Why do we use a JSON patch for the host name, and a merge patch for the memory?
 3. Why does a generator add a hash to the name of a ConfigMap?
+4. You repair a fault in the newest version only. What can happen when you must go back one version? (Section 3.5)
 
 ### B. Predict before you run
 
@@ -1484,6 +1516,8 @@ Hint: a generator in an overlay can replace the one from the base. It needs one 
 **A2.** The memory belongs to a container, and Kubernetes finds containers in the list by their names. So a merge patch works well. For the rules of an Ingress there is no such name rule. A merge patch would replace the whole list. The JSON patch changes exactly one place.
 
 **A3.** So that a changed content leads to a new name. The name is in the Pod template, so the template changes, and Kubernetes starts new Pods with the new content.
+
+**A4.** The old fault comes back, because the older version never got the repair. Repair every version that still runs, or that you may go back to.
 
 **B1.** Nothing. Kustomize does not read files that are not on the list, and it gives no warning.
 

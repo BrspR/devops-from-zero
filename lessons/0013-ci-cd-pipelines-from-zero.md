@@ -26,10 +26,10 @@ On Windows, use a WSL terminal, as in the earlier lessons. On macOS, every comma
 
 **How to read this lesson.** It is long, because a pipeline touches many topics. Read it in sittings:
 
-1. **First sitting:** Sections 1, 2 and 3.1 to 3.5. Then do Stages 1 to 3 in Section 6.
+1. **First sitting:** Sections 1, 2 and 3.1 to 3.5. Then do Stages 1 to 3 in Section 6. If this is too much for one evening, stop after 3.4.
 2. **Second sitting:** Sections 3.6 to 3.9. Then do Stage 4.
-3. **Third sitting:** Sections 3.10 and 3.11. Then do Stages 5 and 6.
-4. **Fourth sitting:** Section 7 (the pipeline file) and Section 9 (the stories). Then do the exercises.
+3. **Third sitting:** Sections 3.10 and 3.11, then 4 and 5. Then do Stages 5 and 6.
+4. **Fourth sitting:** Section 7 (the pipeline file), Section 8 (the settings) and Section 9 (the stories). Then do the exercises.
 
 Skip every block marked "🔎 Going deeper" on your first read. The exercises do not need them.
 
@@ -52,6 +52,8 @@ Skip every block marked "🔎 Going deeper" on your first read. The exercises do
 | **Environment** | A complete running copy of the system for one purpose, such as testing or real customers. |
 | **Rollout** | Replacing the old version with the new one. |
 | **Rollback** | Going back to the old version. |
+| **Dependency** | A part written by others that your program needs. |
+| **Lock file** | A list of the exact versions of all these parts. |
 
 ---
 
@@ -168,7 +170,7 @@ flowchart LR
     E -->|"not healthy"| X
 ```
 
-In words: every box must succeed before the next one starts. Both failure arrows lead to the same place. The pipeline stops, a person gets a message, and production does not change.
+In words: every box must succeed before the next one starts. Each stage looks for a reason to say *no*, like a sieve that becomes finer and finer. What comes out at the end has survived all of them. Both failure arrows lead to the same place. The pipeline stops, a person gets a message, and production does not change.
 
 ### 3.2 Everything starts with version control
 
@@ -183,7 +185,11 @@ You need four Git ideas for this lesson:
 * The **main branch** is the line of work that everybody agrees on. It is often named `main`.
 * A **merge request** asks to join your branch into `main`. A colleague reads the change, and the pipeline tests it.
 
-**Keep branches short.** A branch that lives for weeks drifts away from `main`. The final merge is then long and painful. Many teams merge small pieces at least once a day, even when the whole feature is not finished. This habit is called **trunk-based development**. *Trunk* is another name for the main branch.
+**Keep branches short.** A branch that lives for weeks drifts away from `main`. The final merge is then long and painful. Think of two teams that build one bridge from both sides of a river. If they measure for the first time on the last day, the halves will not meet.
+
+Many teams merge small pieces at least once a day, even when the whole feature is not finished. The unfinished part sits behind a switch that is off (a *feature flag*, Section 3.10), so customers do not see it. This habit is called **trunk-based development**.
+
+*Trunk* is another name for the main branch. It is not only for small teams. Companies with thousands of developers work in this way, because short branches touch few files, and so they rarely collide.
 
 What belongs in the repository? Everything that is needed to build and run the program: code, tests, the `Dockerfile`, the pipeline file and the deployment YAML. Then one commit describes one complete, repeatable state.
 
@@ -199,6 +205,28 @@ The result of a build is an **artifact**. In this lesson the main artifact is a 
 
 **Build once, deploy many times.** Do not build again for each environment. If you build one image for testing and another for production, you tested a different thing from the one you ship. Keep the image the same and change only the settings around it, such as the database address.
 
+**Give the usual steps one name each.** How do I start this program? How do I test it? In many teams the answer is in an old text file, and half of it is wrong. Write the steps as code instead, with short, well-known names such as `start`, `test` and `package`. A tool that keeps such names is called a **build system**. Many languages bring their own, and `make` works for all of them.
+
+A new colleague and the pipeline then use exactly the same commands, so the steps cannot get old unnoticed.
+
+**Most of your program was written by other people.** A small shop uses ready-made parts for web pages, databases and dates. Such a part is a **library**, and for your program it is a **dependency**. Do not copy foreign code into your repository. Each library needs other libraries, and with a copy nobody notices when a repair comes out.
+
+Write down the *name and version* and let a tool fetch it.
+
+Two files belong to this work. The first says what you want, often a range: "version 4, any repair is fine". The second is the **lock file**. The tool writes it, and it holds the exact version of every part. Commit both. Then the pipeline installs the same parts today and in six months. Without a lock file, a build can break although nobody changed the code. Tools that you need only for testing should not go into the final image.
+
+**What does a version number tell you?** Many projects follow **semantic versioning**: three numbers, `MAJOR.MINOR.PATCH`.
+
+| From 1.4.2 to… | Meaning | Your work |
+| :--- | :--- | :--- |
+| 1.4.**3** | A repair | Usually none |
+| 1.**5**.0 | Something new, and the old things still work | Usually none |
+| **2**.0.0 | Something old no longer works | Read the notes, change your code |
+
+A version below 1.0.0 promises nothing yet. And the numbers are a promise by people, so your tests must still check it.
+
+**Update often, in small steps.** Someone who waits two years gets a mountain of changes, and perhaps an open security hole. Tools such as Renovate or Dependabot look for new versions and open a merge request for each one. The pipeline tests it, and you only decide.
+
 ### 3.4 Give every artifact its own name
 
 **The problem.** You name every image `shop-api:latest`. Yesterday's `latest` was good. Today's `latest` is broken. You want yesterday's version back, but the name now points to the broken one.
@@ -213,7 +241,11 @@ registry.example.com/shop/shop-api:4f9d2c7
 
 The three parts are the storage server, the image name and the **tag**. A tag is a label on one image. This tag says "I was built from commit `4f9d2c7`". Now you can answer three questions at once: What is running? Which code is in it? What was running before?
 
+A commit SHA is exact, but hard to remember. For a planned release, many teams give the commit a **Git tag** such as `v1.4.2` and use the same name for the image. It is easy to read, and it still leads back to one commit.
+
 A tag that never moves is called an **immutable tag**. *Immutable* means "cannot be changed". This is a promise that your team keeps. Many registries can also enforce it with a setting.
+
+The registry, or a signature, can also remember *which checks* an image has passed: tests, security scan, staging. Then you can make a rule: production accepts only images with all these marks.
 
 > 🔎 **Going deeper (optional, skip on first read): tags and digests**
 >
@@ -247,6 +279,31 @@ How many of each do you need? A common answer is the **test pyramid**:
 
 The width of each layer shows the number of tests. The bottom is wide because unit tests are cheap, and because they point directly at the broken function. The top is narrow because each end-to-end test costs minutes. Put the fast tests first in the pipeline. Then most mistakes are found in seconds.
 
+**Code can be easy or hard to test.** A function that takes plain values and returns a plain value is easy: put something in, look at what comes out. A function that also calls a payment company is hard. The test then fails when *their* system is slow.
+
+The usual answer is to hand such a helper in from outside. In the test you hand in a **stand-in** (a *mock*), a small fake that always gives a known answer. If a piece of code is very hard to test, that is often a sign that it does too many things at once.
+
+**Why do we really write tests?** Not to prove that the code is right today. We write them to have the courage to change it tomorrow. In a program without tests, every change can break something in silence. So people stop touching it, and the program becomes a house where nobody dares to move a chair.
+
+An example: somebody makes a small, harmless-looking change, and one page suddenly asks the database forty thousand times instead of once. A test that counts the questions, or a test with many users at once (a **load test**), would have shown it. Do not ask "who did this?" Ask "which check was missing?"
+
+**How much should you test?** Tests cost time, too. Four questions help:
+
+1. What does a mistake cost here? Payments need more tests than the colour of a button.
+2. How likely is a mistake? Difficult code and code that changes often need more.
+3. How much work are the tests?
+4. What does it cost to have *no* tests? Remember the fear.
+
+One trick makes programs easier to test. Keep two things apart: the part that *builds* the app, and the part that opens the port and waits for visitors. Then many tests can each build their own app at the same time, and they do not fight for one port.
+
+If you have no tests at all, do not wait for a perfect plan. One useful test today is better than none. And write tests while the code is still fresh in your head. A year later, it is much more work.
+
+Tools can measure the **coverage**: how much of the code runs during the tests. It shows forgotten corners. But 100 percent is not a goal. Code can run in a test without anybody checking the result.
+
+**Test first.** Some people write the test *before* the code. They see it fail, write just enough code to make it pass, and then tidy up. This is **test-driven development** (TDD). You think about the use before the inside, so the code often becomes clearer. While you are still exploring an idea, it does not help much.
+
+One part of it is good for everybody. **When you find a bug, first write a test that shows it.** The test fails. Then repair the bug, and the test passes. From now on, this bug cannot return unnoticed. This is called a **regression test**. Old code without tests is treated in the same way: before you change a piece, write a test for what this piece does today.
+
 After a deployment, there is one more small test, the **smoke test**. It asks one or two very simple questions, such as "does the health page answer?" The name comes from electronics: switch it on, and see whether smoke comes out.
 
 No set of tests proves that a program is perfect. Tests catch the mistakes that you thought of. For the rest, you need careful releases (Section 3.10) and monitoring (Lessons 0014 and 0034).
@@ -255,6 +312,7 @@ No set of tests proves that a program is perfect. Tests catch the mistakes that 
 
 > 🔎 **Going deeper (optional, skip on first read): other checks in a pipeline**
 >
+> * **The compiler** is the first check in many languages. It refuses code in which the types do not fit, for example a text where a number belongs.
 > * **Linting** reads code without running it and reports likely mistakes and style problems.
 > * **Static analysis** goes further and looks for risky patterns, such as an SQL query that is built from user input.
 > * **Dependency and image scanning** compares your libraries with public lists of known security problems. Each known problem has a **CVE** number (Common Vulnerabilities and Exposures).
@@ -279,7 +337,15 @@ An everyday picture helps:
 
 Continuous delivery is a good first goal. Continuous deployment needs strong tests, good monitoring and a fast rollback. Many good teams choose to keep the button, for example because a law or a customer contract asks for approval.
 
+How do you decide? Compare two prices: the price of a mistake, and the price of waiting. For a small web shop, waiting is expensive. For a medical device, a mistake is. If you keep the button, somebody who is allowed to press it must always be reachable, also for an urgent repair at two in the morning.
+
 > **Common confusion.** Running a CI tool is not the same as doing continuous integration. If a branch lives for six weeks before it is merged, the pieces are not integrated, even when the pipeline is green every day.
+
+**The normal state is "it works".** In the old way, the program was broken until somebody had tested it for weeks. With continuous integration it is the other way round: it works, until a check says no. So a red `main` is urgent for the whole team. The fastest answer is to take the change back, and then to repair it without pressure.
+
+**"At any time" is the important part of delivery.** Whether you release once a week or ten times a day is then a decision of the business, and not a limit of your technique. For this, *every* step must be automatic. One small manual step, such as "then copy this file", takes away most of the gain. That step needs the one person who knows it, at the moment when that person has time.
+
+**Does more speed mean more danger?** Think of a car. Its brakes are the reason that it can drive fast. Tests, reviews, small changes and a quick way back are the brakes of a team. If you want to be faster, make it safer first.
 
 ### 3.7 Runners: who does the work?
 
@@ -297,6 +363,8 @@ A runner can work in different ways. GitLab calls this the **executor**:
 * **Kubernetes executor**: every job starts as a Pod in a cluster.
 
 How does GitLab choose a runner for a job? With **runner tags**. A job says "I need a runner with the tag `shop`". Only a runner with that tag takes the job. Do not mix this up with an image tag. It is the same word for a different thing. Section 9 shows what happens when no runner matches.
+
+**Where do you write the steps?** Most teams use the YAML of their Git server, as in this lesson. When a step becomes long, put it into a script, and let the YAML only call the script. Then you can also run it on your laptop. Tools such as Dagger go further: the whole pipeline runs on a laptop and on any CI server. Some kinds of deployment also have their own special tools, for example ArgoCD for Kubernetes (Lesson 0014) and Atlantis for Terraform (Lesson 0027).
 
 ### 3.8 Secrets in pipelines
 
@@ -325,6 +393,12 @@ Follow four habits:
 > * **Pin what you use.** A job often uses images and actions from other people. If you use a moving tag, their change becomes your change. Use a fixed version, or a digest, for anything that sees your secrets.
 > * **Build without the Docker socket.** Giving a job full access to Docker on a shared machine is close to giving it the whole machine. Tools such as BuildKit in rootless mode reduce this risk.
 
+**Release from the pipeline, never from a laptop.** Then every step must be written down as code, so nobody can forget one. The tools have the same version every time. Only saved code can be released, not a file that somebody forgot to commit. And only one machine needs the right to change production, not twenty people.
+
+**Never let a machine use a person's login.** It is quick to put your own token into the pipeline. But one day you leave the company, and the releases stop. Your token can also do far more than the pipeline needs. And the log says "you did it" for every release at night.
+
+Give the pipeline a user of its own (a **machine user** or *robot account*) with very small rights. Even better is a login that is created for each job and expires by itself, as in the block above.
+
 ### 3.9 Environments
 
 An **environment** is one complete running copy of the system. A common set is:
@@ -339,13 +413,41 @@ The same image moves from one environment to the next. This move is called **pro
 
 Staging is useful only when it is similar to production. If staging has one copy of the program and production has ten, some problems appear only in production.
 
+Teams use other names, too. Staging is sometimes called **QA** (quality assurance) or **UAT** (user acceptance test), after the people who test there. It is usually smaller than production to save money, but it is built in the same way.
+
+**Why else would you want several environments?**
+
+* **Teams.** In a large company, each product may have its own dev, staging and production. Then a mistake of one team does not hurt the others.
+* **Distance.** Light needs time. A question from Europe to Australia and back takes about a quarter of a second, and a web page asks many questions one after the other. So companies with customers everywhere run a production near each group.
+* **Law.** Some rules say where personal data may be stored, or how payment cards must be protected. A small, strict environment only for the payment part is much cheaper than strict rules for everything.
+* **Disaster.** A whole data centre can lose power. A second one in another place can take over (Lesson 0015).
+
+**How far apart should they be?** There are steps, from light to strong:
+
+```text
+namespace → own servers → own network → own cloud account → own data centre → another part of the world
+cheap, little protection ───────────────────────────────────► expensive, strong protection
+```
+
+In words: on the left, dev and production share the machines and are separated only by names and rights. On the right, they share nothing. A mistake can travel less and less far, but you have more and more to build and pay for. For many small companies, a separate cluster and a separate network for production are a good middle.
+
+**An environment can also live for one hour.** Inside a cluster, a namespace costs almost nothing. So a pipeline can make a new one for each merge request, start the whole system there, test it, and delete it again. Ten people can work at the same time, and nobody waits for the one test system.
+
+⚠️ A second region sounds easy, and it is not. If the program runs in Asia and its database in Europe, every query is slow. If both places have a database, somebody must keep them equal. That can change the whole design. Lesson 0029 explains the choices.
+
+**Settings can break production, too.** Between environments, only the settings differ: sizes, addresses, passwords, switches. In a growing company these become thousands. Google once looked at the causes of its outages. Changes of settings caused almost as many as changes of code. So treat them like code: keep them in Git, review them, test them in staging first.
+
+A few settings must change within seconds, for example the address of a service or a feature flag. They belong in a store that programs can watch, such as Consul. Everything else is safer in Git.
+
+**Now try it.** Do Stage 4 in Section 6. You build one image with a name of its own, the kind of image that travels through all environments.
+
 ### 3.10 Deployment strategies: how to replace the old version
 
 **The problem.** The new version is ready. Customers are using the old one right now. How do you change it without closing the shop?
 
 Imagine you must replace the ten cash desks in a supermarket.
 
-**1. Recreate.** Close all desks, change them, open again. It is easy, but the shop is closed for a while. It is acceptable for internal tools, and it is needed when two versions cannot run together.
+**1. Recreate.** Close all desks, change them, open again. It is easy, but the shop is closed for a while. It is acceptable for internal tools, and it is needed when two versions cannot run together. It can also be the wise choice for a difficult move of data. Ten announced minutes at night may be far cheaper and safer than weeks of work to do the same without a stop.
 
 **2. Rolling update.** Change one or two desks at a time. Customers use the other desks. This is what a Kubernetes Deployment does by default. During the change, both versions serve customers at the same moment.
 
@@ -359,7 +461,9 @@ End                          [NEW ready] [NEW ready] [NEW ready]
 
 Each row is a moment in time. An old copy leaves only after a new copy is ready. Kubernetes knows that a copy is ready because of the **readiness probe**, a small health question that you define (Lesson 0007).
 
-**3. Blue-green.** Build ten new desks next to the old ones. Test them while nobody uses them. Then move the sign so that all customers go to the new desks. The old group is "blue", and the new group is "green". Going back is very fast: move the sign back. The price is that you need double the computers for a while.
+There are two forms. The picture shows the first: add a new copy, then remove an old one. For a short time you need room for one extra copy. The second form removes an old copy first and then starts the new one in its place. You need no extra room, but you have one copy less for a while. It is used when space is limited, or when each copy has its own fixed identity, as many databases do.
+
+**3. Blue-green.** Build ten new desks next to the old ones. Test them while nobody uses them. Then move the sign so that all customers go to the new desks. So customers never see a mix of old and new. The old group is "blue", and the new group is "green". Going back is very fast: move the sign back. The price is that you need double the computers for a while.
 
 ```
                  before                        after
@@ -369,9 +473,32 @@ Customers ──> [ BLUE  v1 ]          Customers ─┐ [ BLUE  v1 ] (kept for 
 
 On the left, customers use blue while the team tests green. On the right, the traffic has moved to green, and blue waits in case you need it.
 
-**4. Canary.** Change one desk of ten. Watch it. Are there more errors than on the other nine? If all is well, change more desks. If not, only a few customers saw the problem. The name comes from coal mines. Miners carried a canary bird because it reacted to bad gas before people did.
+**4. Canary.** Change one desk of ten. Watch it. Compare it with one of the old ones: errors, speed, memory. The old one is called the *control*. If you see no difference, change more desks. If not, only a few customers saw the problem. The name comes from coal mines. Miners carried a canary bird because it reacted to bad gas before people did.
 
-**5. Feature flags.** This is a different trick. The new code is deployed, but it is switched off. A setting, the **feature flag**, turns it on, perhaps for 5% of customers first. So *deploying* (putting code on the servers) and *releasing* (letting customers use it) become two separate decisions. The price is extra `if` statements in the code. Remove each flag when the feature is finished.
+**5. Feature flags.** This is a different trick. The new code is deployed, but it is switched off. A setting, the **feature flag**, turns it on. The setting lives outside the program, for example in a ready-made flag service such as Unleash. So nobody needs a new release to change it.
+
+Many teams start with their own employees, then 1% of customers, then 10%, then all. So *deploying* (putting code on the servers) and *releasing* (letting customers use it) become two separate decisions. The price is extra `if` statements in the code. Remove each flag when the feature is finished.
+
+Flags and canaries work well together. Deploy the canary with every new feature switched off. Then it should behave exactly like the control. If you see any difference now, something is wrong, and you can go back before a customer has used the new feature.
+
+Flags have two more uses. If a new feature causes trouble at three in the morning, you switch *it* off and leave everything else running. This takes seconds and needs no deployment. Under heavy load you can also switch off extras to keep the main thing alive. And you can show version A to half of the visitors and version B to the others, and count which one works better. This is an **A/B test**.
+
+**How do you change something very large in small steps?** Suppose that you want to exchange the whole payment library. A branch that lives for three months would be painful. There is another way:
+
+1. Put a thin layer between your code and the old library.
+2. Move all your code to this layer, a few places in each merge request.
+3. Behind the layer, build the new library. Switch over with a flag, step by step.
+4. Remove the old library, and the layer if you no longer need it.
+
+At every moment the program works and can be released. This is called **branch by abstraction**, although it needs no branch at all.
+
+> 🔎 **Going deeper (optional, skip on first read): testing in production**
+>
+> Tests before the release find faults that somebody could imagine. But no staging is a perfect copy of the real world, and a very large company cannot even build one. So, to be honest, each release is also a test in production. Some teams do this on purpose. They release early, but to very few people, and watch closely.
+>
+> This is not "release and hope". It needs *more* order, not less: automatic tests, a quick rollback, a canary or a flag, and good metrics, so that you know what "normal" looks like (Lesson 0014 and Lesson 0034).
+>
+> Ask what a mistake would cost. A wrong colour for 1% of the visitors for ten minutes is cheap. For logins and encryption, for payments, for changes to stored data, and for anything that can hurt people, it is not. Test these as well as you can *before* the release.
 
 ```mermaid
 flowchart TD
@@ -1345,6 +1472,9 @@ Finished? Now clean up as in Stage 7: `kind delete cluster --name shop`.
 | Pyramid | Many unit, some integration, few end-to-end |
 | Pending job | Think "runner" |
 | Trouble after a release | Roll back first, investigate later |
+| Found a bug | First a test that shows it, then the repair |
+| Version `2.0.0` after `1.9.4` | Something old no longer works: read the notes |
+| Settings | As dangerous as code: Git, review, staging first |
 
 ---
 

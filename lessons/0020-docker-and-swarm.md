@@ -27,7 +27,7 @@ On Windows, use a WSL terminal with Docker Desktop. On macOS, use Docker Desktop
 
 1. **First sitting:** Sections 1, 2 and 3.1 to 3.3. Then do 6.1 to 6.3. You start your first service.
 2. **Second sitting:** Section 3.4. Then do 6.4 to 6.6. You update a service, break it, and go back.
-3. **Third sitting:** Sections 6.7 and 6.8, the stories in Section 9, and the exercises.
+3. **Third sitting:** Section 5, Sections 6.7 and 6.8, the stories in Section 9, and the exercises.
 
 You may skip Sections 6.9 to 6.11, Section 9a and everything marked "🔎 Going deeper" on the first read.
 
@@ -46,6 +46,7 @@ You may skip Sections 6.9 to 6.11, Section 9a and everything marked "🔎 Going 
 | **Overlay network** | A network that connects containers, even when they run on different computers. |
 | **Secret** | A password or key that Swarm gives to a container as a small file. |
 | **Prune** | "Cut away": delete things that nobody uses. |
+| **Serverless** | You give only your code to a provider. It runs when something happens, and you never see the server. |
 
 ---
 
@@ -217,6 +218,42 @@ Start on the left. The first branch is always safe. If you are not sure, stay th
 | **Danger** | The file still names the old version. The next `stack deploy` brings it back! | A mistake in one line can change a service that you did not want to touch |
 
 **Recommendation:** write the new tag into the file, and use `stack deploy`. Then the file always tells the truth. This is the same idea as GitOps (Lesson 0014).
+
+### 5.3 Not only containers: four ways to run many copies
+
+One copy of a program is risky. The machine can die, the program can crash, or too many visitors can arrive. So you want several copies, and somebody who looks after them.
+
+The job has many parts. Somebody must choose a server for each copy, bring out new versions, and go back if one is bad. Somebody must add copies when many visitors come, replace broken ones, and share the visitors among them. The copies also need their settings, their passwords, the right disk, and a way to find other programs. All this together is called **orchestration**.
+
+This job was there long before containers. Today there are four common ways to do it:
+
+1. **Fixed servers.** You have a list of servers. A tool such as Ansible installs the program on each one, and updates them in place, a few at a time.
+2. **Virtual machines.** You build an image of a whole server and start many copies of it. A new version means new servers (Lesson 0025, Section 3.6).
+3. **Containers.** Swarm and Kubernetes. A new version means new containers. Several containers share one server, so less of its power is wasted.
+4. **Serverless.** You hand over only your code. The provider runs it when something happens: a web request, a new file, a message. There are still servers, but you never see them.
+
+| | Fixed servers | Virtual machines | Containers | Serverless |
+| :--- | :--- | :--- | :--- | :--- |
+| **A new version takes** | Up to an hour | Several minutes | A few minutes | Often under a minute |
+| **Go back** | Hard, the old state is gone | Easy, old image | Easy, old image | Easy, old version |
+| **Replaces a broken copy** | You do it | Automatic | Automatic | Automatic |
+| **You look after** | Servers and programs | Images and servers | The cluster **and** containers | Only your code |
+| **The same on a laptop** | Rarely | Rarely | Yes | With helper tools |
+| **Looking inside at a fault** | Easy | Easy | More layers | Hard |
+
+**More about serverless.** The classic form is called **FaaS**, "functions as a service". A *function* is one small piece of code with one job. You pay only while it runs. If nobody comes, you pay nothing for running it. That is attractive for rare or very uneven work. It also has a nice side effect: if you make the code twice as fast, the bill for its running time falls by about half.
+
+It has limits too, because the provider shares its machines among many customers:
+
+* **Time and size.** A function may run only for some minutes. The package with your code, and the data that goes in and out, may not be too large.
+* **No memory of its own.** What it writes to its disk can be gone at the next call. Long connections, for example to a database, need extra help.
+* **Little control.** You cannot choose the machine, so you have little influence on its speed. You cannot log in to search for a fault.
+* **A slow first visitor.** After a pause, the code must be loaded first. This is called a **cold start**.
+* **Moving away is work.** Each provider wants functions to be written in its own way.
+
+Some providers also run containers or databases in a serverless way. You get fewer limits, but often a part of the savings disappears.
+
+When you compare such tools, ask two different questions. **What can it do?** And **how well does it do it for us**: how fast, how easy to repair, how easy to learn? A tool can win the first question and still be wrong for a small team.
 
 ---
 

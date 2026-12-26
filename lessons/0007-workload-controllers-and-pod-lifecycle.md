@@ -21,7 +21,7 @@ time in between: how a Pod is born, how Kubernetes asks if it is well, how it en
 
 * **First sitting:** Sections 1 and 2, 3.1 and 3.2, then the lab 6.1 and 6.2.
 * **Second sitting:** 3.3 and 3.4, then 6.3 and 6.4.
-* **Third sitting:** 3.5 to 3.8, then 6.5 to 6.7.
+* **Third sitting:** 3.5 to 3.9, then 6.5 to 6.7.
 * **Fourth sitting:** Sections 7.1, 9, 10 and 12. Clean up (6.8) at the very end.
 * **Skip on the first read:** all 🔎 blocks, and 6.9 to 6.11, which are "read along".
 
@@ -205,6 +205,8 @@ A probe can ask in four ways: call a web page (`httpGet`, any code from 200 to 3
 **The most expensive mistake.** Suppose that the liveness probe also checks the database. The database pauses for half a minute. Now *all* copies of *all* services answer "no", and all are restarted at once. A small pause becomes a
 big outage. So: **liveness asks only about the program itself.** Whether a dependency belongs in the readiness probe is a decision, not a rule. If all copies share one database, a pause then closes all doors at once.
 
+And what if the program *is* the database? Then ask it in its own language. PostgreSQL brings a small command for this, `pg_isready`. An `exec` probe can run it. An open port alone proves little.
+
 👉 **Now try 6.3.** You break readiness and liveness, and see the difference.
 
 ### 3.4 A polite end
@@ -240,10 +242,19 @@ The waiting time is the **grace period**, `terminationGracePeriodSeconds`. The t
 
 Most Pods have one container. Sometimes a helper is useful.
 
-* An **init container** runs *before* the main one, and must finish with success. Example: wait until the database answers. If there are several, they run one after the other.
+* An **init container** runs *before* the main one, and must finish with success. Example: wait until the database answers. Or it fetches something that the app needs at its start, such as a certificate, and puts it into a folder that both containers share. If there are several, they run one after the other.
 * A **sidecar** runs *beside* the main one, for its whole life. Example: a small program that sends the logs to another place.
 
 They share the network of the Pod. So they reach each other at `localhost`, and two of them cannot use the same port. They can also share a folder, if you add a volume (Lesson 0008).
+
+Why two containers, and not one large one? Each container has its own limits. If the small helper eats more and more memory, only the helper is stopped. The main program goes on.
+
+**What belongs into one Pod?** Ask this: *"Would the two still work if they ran on two different computers?"*
+
+* **No**, because they share a folder or need `localhost`: one Pod.
+* **Yes**, because they talk over the network: two Pods.
+
+So a web program and its database do *not* belong together, although they need each other. They also grow differently. You may want ten copies of the web program, and never ten copies of the database.
 
 In modern clusters (v1.29 and newer) you write a sidecar as an init container with one more line: `restartPolicy: Always`. It looks strange, but it brings a clear order. The sidecar starts *before* the main container, and stops *after* it.
 
@@ -264,6 +275,10 @@ is replaced, the new Pod is again called `nats-1`, and gets the same disk. They 
 
 **A DaemonSet has no number of copies.** The number of nodes decides. A new node joins, and gets its copy by itself.
 
+**How do you choose?** Do you want *some* copies, and the place does not matter? Take a Deployment. Do you want *exactly one on each node*? Take a DaemonSet. You could try to force it with a Deployment and placement rules, but then you must correct the number with each new node. Does the work have an *end*? Take a Job. A Deployment would start the finished program again and again.
+
+All five make normal Pods. So `kubectl logs`, `exec` and `describe` work in the same way for each of them.
+
 👉 **Now try 6.6.** You run a task that has an end.
 
 ### 3.7 How quickly does an update move?
@@ -279,6 +294,19 @@ If you write nothing, both are 25 %. Both cannot be 0. Then nothing could move.
 
 The other strategy is `Recreate`: stop all old ones, and then start the new ones. Guests notice a gap. You need it when two versions must never run side by side.
 
+**How do you choose the numbers?** You pay with one of two things:
+
+* A large `maxUnavailable` makes the update fast, and needs no extra room. But for a while, fewer Pods serve the guests. At night this can be fine. With `100%` it behaves almost like `Recreate`.
+* A large `maxSurge` keeps all places open, and needs extra room on the nodes. With `100%`, a complete second set starts beside the old one. This is close to blue-green (Lesson 0013).
+
+Both can be a number or a percentage. Take a percentage if the number of copies changes often.
+
+**The update needs an eye.** This eye is the readiness probe (3.3). Without one, a Pod counts as ready as soon as its program has started. Then Kubernetes happily replaces all good Pods with broken ones.
+
+**Who does the work?** The Deployment controller, inside the cluster. `kubectl` only leaves the order there. So you may close your laptop in the middle of an update. It goes on without you.
+
+**Who counts the Pods?** The Deployment tells its ReplicaSets how many Pods they should have. If you scale a ReplicaSet by hand, the Deployment soon sets it back. Always scale the Deployment.
+
 ### 3.8 A budget for maintenance
 
 Someone wants to update a node, and moves all its Pods away (**draining**, Lesson 0012). What if two of your three copies are on this node?
@@ -290,6 +318,36 @@ A **PodDisruptionBudget** says: "of these Pods, at least 2 must stay healthy." T
 
 👉 **Now try 6.7.** You read a budget, and see it change from 0 to 1.
 
+### 3.9 More about agents and tasks
+
+**A DaemonSet on some nodes only.** Perhaps only two nodes have a fast disk, and one agent should run there. Give these nodes a label, for example `disk=fast`. Write the same label under `nodeSelector` in the DaemonSet. If you add the label to another node, a Pod starts there. If you remove the label, the Pod is stopped.
+
+**A DaemonSet can also prepare nodes.** Its Pod can put a file or a program on the disk of the node. New nodes are then prepared by themselves, and nobody has to log in. Be careful: such a Pod needs strong rights on the node (Lesson 0011).
+
+**Updating a DaemonSet.** It goes node by node. By default, one node may be without its Pod at a time (`maxUnavailable: 1`). With `minReadySeconds`, you also wait a moment after each node. For 50 nodes and 60 seconds, the update takes 50 minutes or more. That sounds slow. But if the new version is bad, only one node is hurt when you notice it. `kubectl rollout status` works here too.
+
+**Three ways to give work to a Job:**
+
+| Pattern | Settings | Example |
+| :--- | :--- | :--- |
+| One task, once | Nothing. Both numbers are 1 | Change the tables of a database |
+| A fixed number of tasks | `completions: 10`, `parallelism: 3` | Ten reports, at most three at the same time |
+| A list of open work (a **queue**) | `parallelism: 5`, no `completions` | Five workers take pictures from a list until it is empty |
+
+In the last pattern, Kubernetes cannot know how much work there is. So a worker says it: it ends with success when the list is empty. From this moment, the Job starts no new Pods. The other workers finish their last piece. `parallelism` also protects others: 100 workers at once could overload the database.
+
+**What happens after an error?** With `restartPolicy: OnFailure`, the container starts again in the same Pod. With `Never`, the Job makes a new Pod for each try. You then see a row of failed Pods, but you can read the log of each one. In both cases, `backoffLimit` ends the tries.
+
+**A task can also wait.** The Pod of a Job looks for a node like every other Pod. If no node has enough room, it stays `Pending`, and the task has not even begun.
+
+**A task can also hang.** It does not fail, and it does not finish. Set `activeDeadlineSeconds`, or give the container a liveness probe (3.3).
+
+**Write tasks so that they may run twice.** In rare cases, a Job starts its Pod two times, for example when a node goes silent. "Set the price to 10" may run twice. "Add 10 to the price" may not. The technical word for a safe repetition is **idempotent**.
+
+**Do not choose the labels of a Job yourself.** Each Job gives its Pods its own unique label. So an old Job and a new one never count each other's Pods.
+
+**A Job knows nothing about other Jobs.** If many tasks must run in a fixed order, use a larger tool for it, such as Argo Workflows.
+
 ---
 
 ### 🔎 Going deeper (optional, skip on first read): what the containers of a Pod share
@@ -298,6 +356,12 @@ A **PodDisruptionBudget** says: "of these Pods, at least 2 must stay healthy." T
 * **Volumes**: a folder can appear in several containers, for example an `emptyDir`.
 * **IPC and UTS**: shared memory between processes, and the host name.
 * **Processes**, only if you ask for it with `shareProcessNamespace: true`.
+
+All containers of one Pod always run on the same node. A Pod is never split. So use one Pod for two programs only if they must share a folder, memory or `localhost`. Do you only want two programs to be near each other? Make two Pods, and use a
+rule for the scheduler (**Pod affinity**, "place me near Pods with this label"). Then you can scale and update each one alone.
+
+**One job for each container.** Suppose that a web server also fetches new pages from Git. Then every update of the Git tool needs a new web server image. Two containers with a shared `emptyDir` are better: `git-sync` writes the files, and `nginx` shows them.
+Other common helpers send logs away, or encrypt the traffic (a service mesh, Lesson 0010).
 
 **The full way of a new Pod, in nine steps** (Lesson 0005 told it in six):
 
@@ -382,11 +446,21 @@ flowchart TD
 
 **In words:** the Deployment has one ReplicaSet for each version. The new one has three Pods. The old one has none, but it is kept with its complete Pod template. For a rollback, the numbers are turned around. Nothing must be built again.
 
+Only a change in the Pod **template** (image, variables, limits) makes a new ReplicaSet and starts an update. A change of `replicas` only changes a number.
+
 The name of a ReplicaSet ends with a short code, the **`pod-template-hash`**. It is calculated from the Pod template. The same code is a label on each Pod. So the ReplicaSets of two versions never count each other's Pods. `revisionHistoryLimit` says how many old ones are kept. The default is 10.
 
 ### 🔎 Going deeper (optional, skip on first read): more switches of the controllers
 
-* **Deployment**: `progressDeadlineSeconds` (default 600). After this time without progress, the rollout is marked as failed. Kubernetes does *not* go back by itself.
+* **Pod**: `restartPolicy` says what the kubelet does when a container ends. `Always` is the default, and the only choice in a Deployment. `OnFailure` starts again only after an error. `Never` leaves it. This restarts *containers* in the same Pod. A lost Pod is never revived; its
+  controller makes a new one.
+* **Pod**: most fields of an existing Pod cannot be changed. The image can, and a few others. For the rest, the API server answers `pod updates may not change fields other than …`. So change the template in the Deployment, and let new Pods come. Do not repair files inside a running container. The next Pod does not have your repair.
+* **ReplicaSet**: it only counts Pods with the right labels. So it also **adopts** a Pod that you made by hand, if the labels fit and the Pod has no other owner. If there are too many Pods then, it removes one. This is useful when you want to turn a single test Pod into a real Deployment. It is a nasty surprise when you give a test Pod the label of a real app by mistake.
+* **Deployment**: `minReadySeconds` waits some seconds after a new Pod is ready before the update goes on. A program that crashes after five seconds is then noticed early.
+* **Deployment**: `kubectl rollout pause` stops an update in the middle, and `kubectl rollout resume` continues it. While it is stopped, old and new Pods both get requests. This is a simple canary (Lesson 0013), but you cannot choose the exact share.
+* **Deployment**: the note `kubernetes.io/change-cause` in its annotations appears in `kubectl rollout history`. Write there why you made this version. Without it, the column shows `<none>`.
+* **Deployment**: `progressDeadlineSeconds` (default 600). After this time without progress, the rollout is marked as failed. The clock starts again with each new Pod that becomes ready. So it limits one step, and not the whole update. Kubernetes does *not* go back by itself. But an alarm or your pipeline can read the mark (`Progressing` is `False`), and call a person or go back.
+* **Deployment**: `revisionHistoryLimit`. Think in days. If you release once a day and want to go back up to two weeks, keep 14.
 * **StatefulSet**: `volumeClaimTemplates` gives each Pod its own disk (Lesson 0008). `updateStrategy.rollingUpdate.partition` updates only the Pods with a number at or above this value. So you can test a new version on the last copy only.
 * **DaemonSet**: with a `nodeSelector` it runs only on some nodes.
 * **Job**: `completions` (how many successes are needed), `parallelism` (how many at once), `backoffLimit` (how many tries again, default 6), `activeDeadlineSeconds` (the longest time), `ttlSecondsAfterFinished` (delete the finished Job after this time).
@@ -729,6 +803,8 @@ kubectl logs job/count
 ```
 
 **What you should see:** `counting` and `done`. If you see only `counting`, or an error about `ContainerCreating`, you were too fast. Try again.
+
+The Job is over, but it stays in the list, together with its Pod. This is on purpose: you can still read the log. Delete the Job when you do not need it any more. Or write `ttlSecondsAfterFinished: 3600` into its `spec`. Then it is removed one hour after its end.
 
 **Step 4.** Now a CronJob that runs every minute.
 
@@ -1295,6 +1371,8 @@ First do 6.1 to 6.7, if you have not done them yet. Then use the Deployment `pro
 1. Why can two containers inside the **same Pod** talk over `localhost`, yet fail to start if both bind to port `8080`?
 2. Explain the difference between Pod Phase `Running` and Pod Condition `Ready: True`. Can a Pod be `Running` and `Ready: False` at the same time?
 3. Why does a Deployment keep old ReplicaSets scaled to `0` instead of deleting them immediately after a rollout finishes?
+4. A Job adds 5 points to every customer account. Why is this dangerous, and how could you write it better? (Section 3.9)
+5. Your nodes have no free room, and at night there are few guests. Which of the two update numbers do you raise? (Section 3.7)
 
 ### B. Predict the output
 
@@ -1411,6 +1489,8 @@ Cover the answers with your hand. Choose first, then read.
 * **A1**: All containers inside a Pod share one Linux `NET` network namespace (one IP and one port table). That lets them call `localhost` directly, but binding the same port (`8080`) twice causes `address already in use`.
 * **A2**: `Running` just means the Pod is scheduled and at least one container was created. `Ready: True` means all containers passed their `readinessProbe`s. A Pod waiting on `readinessProbe` is commonly `Running` with `0/1 READY` (`Ready: False`).
 * **A3**: Keeping old ReplicaSets (at `0` replicas) preserves the exact Pod templates for `kubectl rollout history` and instant `kubectl rollout undo` rollbacks.
+* **A4**: In rare cases a Job runs its Pod twice. Then customers get 10 points. Better: note for each account that this gift was given, and skip the accounts that already have the note. Then a second run changes nothing.
+* **A5**: `maxUnavailable`. It needs no extra room, and fewer copies are enough at night. `maxSurge` would need free room for extra Pods.
 * **B1**: Without `--previous`, `kubectl logs` reads the *brand-new* restarted container instance before it crashed again. Add `--previous` (`kubectl logs <pod> -n mart-app --previous`) to view the crash output from the dead container.
 * **B2**: Maximum temporary Pods = `3 + 1 = 4`. Minimum ready Pods = `3 - 0 = 3`.
 * **B3**: `kubectl drain` pauses on that Pod and refuses to evict it until `ALLOWED DISRUPTIONS` becomes `>= 1`.

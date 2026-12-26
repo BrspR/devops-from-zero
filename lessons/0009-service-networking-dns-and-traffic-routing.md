@@ -13,6 +13,7 @@ In Lesson 0004 you typed `curl http://shop-api`, and it worked. Why? No computer
 * Choose between the types of Services.
 * Read three network errors, and know where to look for each one.
 * Find out in a few minutes why a Service does not answer.
+* Explain how DNS, load balancers and moving addresses work outside Kubernetes, and how each of them can fail.
 
 **Lessons to read first:** Lesson 0002, Section 3.7 (IP, port, DNS), Lesson 0004 (Pods, labels, Services) and Lesson 0007 (readiness).
 
@@ -22,6 +23,8 @@ In Lesson 0004 you typed `curl http://shop-api`, and it worked. Why? No computer
 * **Second sitting:** 3.3 and 3.4, then 6.3 and 6.4.
 * **Third sitting:** 3.5 and 3.6, then 6.5, and Scenario 1 in Section 9.
 * **Fourth sitting:** 3.7, then 6.6 and 6.7, Section 7.1, and Sections 10 and 12. Clean up (6.8) at the very end.
+* **Fifth sitting:** 3.8 to 3.12, the ideas behind every network, also outside Kubernetes. Then the "Extra questions" in Section 12.
+* **Sixth sitting:** 3.13 and 3.14. They are short, and you can also read them when you need them.
 * **Skip on the first read:** all 🔎 blocks, and 6.9 to 6.11, which are "read along".
 
 **For practice** you need the `kind` cluster and the image `shop-api:1.0`. Section 6.1 checks both.
@@ -41,6 +44,11 @@ In Lesson 0004 you typed `curl http://shop-api`, and it worked. Why? No computer
 | **Packet** | A small piece of data that travels through the network |
 | **FQDN** | Fully Qualified Domain Name: the complete name, with nothing left out |
 | **Load balancing** | Sharing requests among several copies |
+| **Pool** | The list of workers behind a load balancer |
+| **Reverse proxy** | A program that takes requests and passes them on to workers |
+| **Sticky session** | The same caller always comes back to the same worker |
+| **Service discovery** | How programs find each other when addresses change |
+| **Routing table** | A list on each machine: which way to which network |
 | **CIDR** | A way to write a range of addresses, such as `10.0.2.0/24` |
 
 ---
@@ -137,6 +145,10 @@ What must you remember?
 * *Different* Pods talk through their Pod addresses, on the same node or on another one.
 * The address of a Pod is temporary. Never write it into a settings file.
 
+The network of the Pods follows one simple rule: **every Pod can reach every other Pod by its address, on all nodes, without address translation.** The address that a Pod sees on itself is the address that others see. People call this a *flat* network.
+
+The nodes can reach the Pods in the same direct way. The kubelet needs this, for example, when it calls a Pod for a health check. The rule only says that the way *exists*. Who is *allowed* to use it is a second question, and Lesson 0010 answers it.
+
 ### 3.2 A Service and its list
 
 A Service has three parts that matter:
@@ -150,7 +162,7 @@ spec:
       targetPort: 8080   # the door of the Pod. The program listens there
 ```
 
-Kubernetes looks for all Pods with the label `app: web`, and writes their addresses into an **EndpointSlice**. This list is always up to date. New Pod: it is added. Pod gone: it is removed. Pod not ready: it stays on the list, but with the note `ready: false`, and gets no requests.
+Kubernetes looks for all Pods with the label `app: web`, and writes their addresses into an **EndpointSlice**. This list is always up to date. New Pod: it is added. Pod gone: it is removed. Pod not ready: it stays on the list, but with the note `ready: false`, and gets no requests. If the selector names two labels, a Pod needs *both*. Other labels on the Pod do no harm.
 
 If you remember one thing for the day when something is broken: **a Service is only as good as its list.** Look at the list first.
 
@@ -168,7 +180,7 @@ It is like mail that is forwarded: the post office puts a new address on the env
 
 This change of an address is called **NAT**. If the *destination* is changed, as here, it is **DNAT**.
 
-`kube-proxy` does not carry the packets itself. It only writes the rules. In some clusters the CNI plug-in, such as Cilium, does this job instead.
+`kube-proxy` does not carry the packets itself. It only writes the rules. So there is no central machine that all traffic must pass. The node of the *caller* chooses the Pod, and each new node brings its own power for this work. In some clusters the CNI plug-in, such as Cilium, does this job instead.
 
 ### 3.4 Names: the phone book of the cluster
 
@@ -190,6 +202,10 @@ You rarely type all this. It is like in a family: at home, the first name is eno
 | In another namespace | `http://web.net-lab` |
 | Always right | `http://web.net-lab.svc.cluster.local` |
 
+**The answer stays right.** Some programs ask DNS once, and remember the answer for ever. For a normal Service this does no harm, because its number does not change as long as the Service exists.
+
+**The ending can differ.** `cluster.local` is only the usual choice. The person who builds a cluster can choose another ending. So the short forms are also the ones that you can carry from cluster to cluster.
+
 **The most common name mistake:** an app moves to a new namespace, and still uses the short name. It now looks in the wrong room, and says `no such host` or `could not resolve host`.
 
 👉 **Now try 6.3 and 6.4.** You call a Service by all its names.
@@ -201,11 +217,11 @@ You rarely type all this. It is like in a family: at home, the first name is eno
 | **ClusterIP** (default) | An internal number | Only Pods and nodes of the cluster |
 | **NodePort** | The same, plus a door on *every* node, from 30000 to 32767 | Everyone who can reach a node |
 | **LoadBalancer** | The same, plus an address of its own for the outside | Customers |
-| **ExternalName** | Only a second name for an address outside, such as a rented database | Pods of the cluster |
+| **ExternalName** | Only a second name for an address outside (in DNS, a `CNAME` entry, see 3.8), such as a rented database | Pods of the cluster |
 
 The first three are built on each other, like floors of a house. A `LoadBalancer` normally also has a node port and a cluster address.
 
-A `LoadBalancer` needs somebody who hands out outside addresses. In a cloud, the cloud does it. In your own building you need a helper, such as MetalLB or Cilium. In `kind` there is none by default, so the column `EXTERNAL-IP` stays at `<pending>`. This is not your mistake.
+A `LoadBalancer` needs somebody who hands out outside addresses. In a cloud, the cloud does it. This can take some minutes, and at some clouds you get a name instead of a number. In your own building you need a helper, such as MetalLB or Cilium. In `kind` there is none by default, so the column `EXTERNAL-IP` stays at `<pending>`. This is not your mistake.
 
 **A headless Service** is a special case: `clusterIP: None`. It has no number of its own. The phone book returns the addresses of *all* Pods, and the caller chooses. A database needs this, because "the main copy" and "a second copy" are not the same.
 
@@ -243,6 +259,204 @@ Local:    customer ──> node 2 ──> Pod on node 2
 **In words:** `Cluster` is comfortable and forgets the caller. `Local` remembers the caller and is strict.
 
 👉 **Now try 6.6 and 6.7.** You open a door on the node, and make a headless Service.
+
+### 3.8 Names and load outside the cluster: DNS
+
+Inside the cluster, Kubernetes connects the programs for you. Outside, people did this work long before Kubernetes, and they still do. This and the next five sections explain the general ideas. You will find each of them again inside Kubernetes.
+
+The simplest way to find a service is **DNS**, the phone book of the internet. The owner of the service tells you the name. You write it into your configuration. That is all. For a small team with a few services that rarely move, this is often the best choice.
+
+Three rules make it work well:
+
+* **Use a name for the job, not for the machine.** `payments.example.com` is good. `server17.example.com` is bad. If the service moves, somebody changes one line in the phone book, and not the settings of ten programs. Such a second name is called an **alias**.
+* **One name or many?** If the owner gives you *one* name, then the owner must spread the load and replace broken machines. If you get *several* names, this is your work.
+* **A service should not tell others the name of its own machine.** In links that it creates, it must use the public name. Otherwise a customer gets a link that only works inside the building.
+
+**Who answers when you ask for `www.example.com`?** Nobody knows all names of the world. So your question goes through a chain, and it reads the name from right to left:
+
+1. Your computer asks its **resolver**, a helper that usually belongs to your internet provider, your company or your cloud.
+2. The resolver asks a **root server**: "Who knows about `.com`?"
+3. It asks the server for `.com`: "Who knows about `example.com`?"
+4. It asks *that* server: "What is the address of `www`?" This last one has the original list. It is called the **authoritative** server.
+
+This sounds slow, but everybody on the way remembers the answer for a while. How long? The owner decides it with the **TTL** (time to live). A long TTL is fast and saves questions. With a short one, a change arrives sooner. Before you move a service, lower the TTL a day earlier.
+
+The lists contain several kinds of entries. `A` gives an IPv4 address, and `AAAA` gives an IPv6 address. `CNAME` says "this is another name for that name". `TXT` holds any text, for example to prove that a domain is yours (Lesson 0037).
+
+Normally nobody signs these answers, so a liar on the way could give you a false address. **DNSSEC** adds signatures to the entries. It is useful, but a mistake in its setup can make the whole domain unreachable.
+
+**With or without `www`?** Some visitors type `example.com`, and others type `www.example.com`. For DNS these are two different names. Create both, choose one as the main name, and let the web server send visitors of the other one there (a *redirect*).
+
+**You rent a domain name, you never own it.** You pay a **registrar** each year. If the payment fails, the name can go to somebody else, and your service disappears for the world. So switch on automatic renewal, and let the reminders go to a team address and not to one person. The contact data of an owner can often be looked up by anybody, with the command `whois`. Many registrars can hide it, so ask for that.
+
+Public IP addresses also come down such a chain: a world organisation gives large blocks to regions, the regions to providers and clouds, and they lend one to you.
+
+**DNS can also share the load.** One name may have several addresses, and each caller gets another one first. This is called **DNS round robin** ("one after the other"). It is cheap, and it has weak points:
+
+* The phone book does not know who is ill. It continues to give out the address of a dead machine.
+* It shares out *callers*, not *work*. One heavy caller can keep one machine busy, while the others sleep.
+* Many programs remember the first answer for a long time. Then all their calls go to one machine.
+* Each machine must be reachable directly by the callers.
+
+**DNS is very good at one other thing: choosing a place on the map.** Suppose that your service runs in Frankfurt and in Singapore. A special DNS server checks the health of both places, and gives each caller the address of a near and healthy one. ("Near" means near in the network. On the map, the shortest way may look different.) If Frankfurt is down, everybody gets Singapore.
+
+This is called **global server load balancing**. It also helps to move to another data centre after a disaster, or to give a new version to a few percent of the callers. DNS then has done its job. In the chosen place, a normal load balancer takes over (3.9).
+
+⚠️ **If DNS is down, everything is down.** The best service is useless if nobody finds it. People forget this, because DNS is invisible as long as it works. Use DNS servers in different places, and not on the same machines as your service. Large companies use two providers. And keep your public status page with *another* provider. You need it exactly on the day when your own systems are dark.
+
+### 3.9 Load balancers: one address, many workers
+
+A **load balancer** stands between the callers and the workers, like the person at the entrance of a restaurant who leads guests to free tables. The callers know only one address. It is often called a **virtual IP** or **VIP**, because it does not belong to one of the workers. Behind it is a **pool**, the list of workers. A Kubernetes Service is the same idea: its cluster address is the VIP, and the EndpointSlice is the pool.
+
+For each pool, somebody must answer four questions:
+
+1. How is the next worker chosen? One after the other, or the one with the fewest open connections?
+2. How do we test whether a worker is healthy, how often, and after how many failures is it out?
+3. Must the same caller always come back to the same worker?
+4. What happens if *no* worker is healthy? A quick, clear "503, please try later" is better than silence.
+
+**Two kinds.** Every load balancer looks at a different depth:
+
+| | Layer 4 | Layer 7 |
+| :--- | :--- | :--- |
+| Looks at | Addresses and ports only | The content, for example the path of an HTTP request |
+| Works for | Every TCP or UDP protocol | The protocols that it understands |
+| Can do | Forward very fast | Choose by path or header, repeat a request, add encryption, keep answers in a cache |
+| In Kubernetes | A Service | Ingress and Gateway (Lesson 0010) |
+
+**Software or a special device?** A program such as nginx, HAProxy or Envoy is cheap and flexible. It is a **reverse proxy**: it accepts the request and makes a second one to the worker. Special hardware can carry more traffic, but it is expensive, and few people know how to operate it. Today, clouds rent the same function as a service.
+
+**Three things to know about a reverse proxy:**
+
+* The worker sees the address of the proxy, and not of the customer. A good proxy writes the real one into the header `X-Forwarded-For`. Your log must use this header. Believe it only if it comes from your own proxy, because every caller can write such a header.
+* It can keep answers and give them out again. This helps if the *workers* are the narrow place. It does not help if the proxy itself is the narrow place. A **CDN** (content delivery network) is the same idea around the world: thousands of caching proxies, near to the customers.
+* All traffic goes through it, so it can become the narrow place itself.
+
+**Sticky sessions.** Some programs keep the data of a visitor in their own memory. Then the visitor must come back to the same worker. The load balancer can remember this with a small cookie, or with the address of the caller. This makes the answers faster.
+
+The price: the load becomes uneven, because some visitors stay for hours. And the address is a bad sign to use: a whole company can arrive with one address, so thousands of people land on the same worker. If you can, keep session data in a shared store, and do without stickiness.
+
+**Different pools for different work.** A layer 7 load balancer can send long reports to one pool, and quick searches to another. Then ten slow reports cannot block a thousand fast searches.
+
+**It is part of your program's design.** Do not think of the load balancer as "something that the network people have". Availability, growth and safe releases all depend on it. If another team owns the big one, you can still run a small one of your own behind it. In Kubernetes, you already do.
+
+### 3.10 Finding services when everything moves
+
+With hundreds of services, and copies that live only for minutes, nobody can write addresses into files. Then you need **service discovery**. It has two halves:
+
+1. **Announce**: a new copy says "I am here, and I am ready."
+2. **Look up**: a caller asks "Who can do payments?"
+
+Kubernetes has this built in. The EndpointSlice is the first half, and CoreDNS is the second. Outside Kubernetes, people use tools such as Consul.
+
+How much of this do you need? Ask three questions. How often do things change? Who will operate the extra tool? How many teams must know about each change? Three people who eat lunch together can use plain DNS names. A company with hundreds of services cannot.
+
+**Discovery is itself a service, so it can fail.** So callers should remember the last answer for a short time. And do not write your own discovery tool. The first version is easy. The version that still works during a network failure is very hard.
+
+**Five ways, from easy to strong:**
+
+| Way | Good | Not so good |
+| :--- | :--- | :--- |
+| Addresses in a settings file | No extra tool | Every change is work by hand, and typing mistakes cause outages |
+| A load balancer in front of each service | Callers know one address | One more stop on the way, and one more thing to operate |
+| DNS names | Every program can use it | Old answers stay for the time of the TTL |
+| A register, and a library inside your program | News in less than a second, no extra stop | Each program must include it, in each language |
+| A register, and a small helper program next to yours (a *local proxy*) | The same, without changing your program | The helper needs memory and CPU everywhere |
+
+Kubernetes combines the third and the fifth: a DNS name for the Service, and rules on each node that find a living Pod.
+
+Tools also behave differently when the network is cut in two halves. Some prefer to give **no answer** rather than an old one (ZooKeeper and etcd). Others prefer to give a **possibly old answer** rather than none (Consul can be used in this way). For finding a service, an old answer is often better than none. Lessons 0029 and 0030 explain this choice. It also means: you cannot exchange one tool for another without thinking.
+
+### 3.11 One machine, several networks
+
+A laptop usually has one network. A server often has several **network cards** (interfaces), each in a different network:
+
+```text
+              ┌──────────────── server ────────────────┐
+customers ────┤ card 1: production                     │
+backup    ────┤ card 2: large copies at night          │
+admins    ────┤ card 3: SSH and administration         │
+              │ lo: loopback, only the server itself   │
+              └────────────────────────────────────────┘
+```
+
+**In words:** customers come through the first card. Backups use a network of their own, so that a large copy at night does not slow down the customers. Administrators use a third one, which nobody can reach from outside. The fourth, **loopback** (`localhost`), never leaves the machine.
+
+This has consequences for programs:
+
+* **On which card does the program listen?** Many programs listen on *all* of them (`0.0.0.0`) if you say nothing. Then the admin page is also open on the customer side. Make the address a setting, and listen only where it is needed. In a Pod this is different: a Pod normally has one card, so listening on all addresses is right there, and NetworkPolicies do the protection (Lesson 0010).
+* **Which way do packets go out?** The **routing table** decides. It is a list: "to reach this network, use that card". For everything that is not on the list, there is the **default gateway**, the router that knows the way to the rest of the world.
+* **What if two ways seem possible?** This is dangerous. Suppose that you send private customer data to a partner, through an encrypted tunnel (a **VPN**). The packets could also go over the normal internet. Which way they take can depend on the order in which the routes appeared. In the worst case, everything works, and the private data travels on the open road. Nobody notices. An error that appears *every time* is much better than one that comes and goes.
+
+  A **static route**, written by hand, can remove the doubt. Encrypt the connection itself, too (TLS), so that a wrong road does less harm.
+* **Two equal machines can number their cards differently.** `eth0` on one may be the customer side, and on the other the admin side. Check it, and do not guess. Modern Linux uses names that depend on the position of the card, such as `ens34`, to avoid this.
+
+For safety, two cards can also work together under one address. If one cable fails, the other continues. This is called **bonding**. The switches must be prepared for it. Otherwise packets can run in a circle.
+
+**Two meanings of "hostname".** A machine has a name that it calls *itself*. You see it with the command `hostname`. The phone book (DNS) also has names that lead to addresses. These are two different things, and nobody guarantees that they agree. One machine can have many DNS names, and one DNS name can lead to many machines.
+
+So a program should not conclude from its own hostname how others can reach it. A complete name with all its endings, such as `web1.shop.example.com`, is called a **fully qualified domain name** (FQDN).
+
+**A practical habit:** keep a list of all connections to other companies and systems: name, address, port, and the way that the packets should take. One day, somebody must write firewall rules, and will thank you.
+
+**A network on top of a network.** Virtual machines and containers get their own addresses, switches and firewalls, all made by software. The packets still travel through the same cables, but the cables know nothing about it. This is called **software-defined networking**. The Pod network is an example. An older way to divide one cable into several networks is the **VLAN**: each packet carries a number, and there are only about 4,000 numbers. Newer methods such as **VXLAN** have about 16 million.
+
+### 3.12 An address that moves
+
+Some programs can run only once, for example an old database. Then you prepare a second machine that waits. Both machines send each other a short sign of life, a **heartbeat**. If the first one falls silent, the second one starts the program, and takes over the address:
+
+```text
+before:   192.0.2.50 ──► machine A (works)      machine B (waits)
+after:    192.0.2.50 ──► machine B (works)      machine A (broken)
+```
+
+**In words:** the address `192.0.2.50` does not belong to a machine. It moves to the one that works. Machine B announces in the local network: "This address is now at my network card." The callers keep using the same name and the same address.
+
+People call this a **virtual IP**, too. So the word has two meanings: an address that *moves* (here), and the public address of a *load balancer* (3.9). Often both are true: two load balancers share one address that moves between them. MetalLB and Cilium do exactly this for a Service of the type `LoadBalancer`, if they work in "layer 2" mode.
+
+**What moves, and what does not?** Only the address moves. The memory of machine A is gone. Open connections break, and half-finished database transactions are lost. So the callers will see errors at strange places, in the middle of a sentence so to speak. A program that calls through such an address must expect this: open a new connection, and repeat the work *if it is safe to repeat* (Lesson 0032).
+
+### 3.13 How long does a trip take?
+
+A feeling for these times helps you with every slow system. The numbers are rough, and they change with the hardware. Only the size counts:
+
+| What the computer does | Rough time | If memory took one second… |
+| :--- | :--- | :--- |
+| Read from memory | 100 nanoseconds | 1 second |
+| Read a small piece from an SSD | 20–100 microseconds | some minutes |
+| There and back inside one data centre | 0.5 milliseconds | more than an hour |
+| Read from a spinning disk | some milliseconds | half a day or more |
+| There and back between Europe and America | about 100 milliseconds | more than a week |
+
+**In words:** the last column makes the times human. For the processor, memory is on the desk, and another continent is a long journey. A nanosecond is a billionth of a second, a microsecond a millionth, a millisecond a thousandth.
+
+Two lessons follow. First, a program that asks its database 200 small questions, one after the other, waits for 200 trips. One larger question is much better. Second, keep a program and its database in the same place. No cable can be faster than light.
+
+### 3.14 Special cases of a Service
+
+**A Service for something outside.** Your database still runs on an old server, outside the cluster. You want your Pods to call it by a normal cluster name, `old-db`. You can create a Service *without* a selector. Then Kubernetes does not fill the list of addresses. You write the list yourself, as an `EndpointSlice` with the address of the old server. Its label `kubernetes.io/service-name: old-db` connects it to the Service.
+
+One day, the database moves into the cluster. Then you give the Service a selector, and delete your own list. Otherwise, some calls still go to the old server. No program needs a change.
+
+This also helps with testing. In the namespace `test`, the Service `orders-db` leads to a small database Pod, which you throw away after each test. In the namespace `prod`, a Service with the *same name* leads to the big server outside. The program says only `orders-db` in both places. So its settings are equal, and your test tells you more about production.
+
+One danger: nobody checks this address. Kubernetes has no readiness question for a server outside. If it is dead, or if it gets a new address, the Service still sends calls to the old place. Keeping the list correct is your job. (If the outside system has a DNS name and no fixed address, use the type `ExternalName`, see 3.5.)
+
+**The other direction: an old server must call into the cluster.** The names of the cluster do not work out there. The usual way is an *internal* load balancer. This is a Service of the type `LoadBalancer`, but with an address that only your private network can reach. Then you give this address a name in the DNS of the company. Some companies use a common directory for both worlds instead, for example Consul.
+
+**A Service may come first.** You can create it before its Pods exist. The list of addresses is empty then. It fills itself when Pods with the right labels are ready.
+
+**A quick Service without a file.** `kubectl expose deployment web --port=80` makes a Service. It takes the labels for the search from the Deployment, so you cannot mistype them. (You use this in 6.6. For real work, write a file.)
+
+**A Service that is always there.** `kubectl get service` also shows `kubernetes` in the namespace `default`. You did not make it. It leads to the API server, so that programs inside the cluster can find it.
+
+**The address of a Service stays the same for its whole life.** You cannot change `clusterIP` later. You must delete the Service and create it again. You may choose the address yourself when you create it, but it must be free, and in the range that the cluster uses for Services. This range is chosen when the cluster is built. It must not overlap with the addresses of the nodes, of the Pods, or of your company network. Otherwise some calls end at the wrong place.
+
+**An older way to find a Service.** When a Pod starts, Kubernetes also writes the Services of its namespace into the environment of the Pod, for example `SHOP_API_SERVICE_HOST` and `SHOP_API_SERVICE_PORT`. This has a weak point. A Service that is created *after* the Pod is missing. So use names from the DNS. You should still know these variables, because they sometimes surprise people.
+
+If your Service is named `redis`, a variable `REDIS_PORT` appears with a value such as `tcp://192.0.2.10:6379`. A program that expects only a number there may crash. You can switch the variables off in the Pod with `enableServiceLinks: false`.
+
+**Programs that watch the list themselves.** A program can ask the Kubernetes API: "Tell me at once when the addresses behind this Service change." Ingress controllers and some databases do this. They do not need the address of the Service. For normal programs, the Service is enough.
 
 ---
 
@@ -345,7 +559,8 @@ sequenceDiagram
 1. Pod A sends the packet (`src=10.0.1.15`, `dst=10.0.2.42`) out `eth0` to `knode-02`.
 2. `knode-02`'s routing table knows `10.0.2.0/24` lives on `knode-03`.
 3. **In VXLAN overlay mode (Cilium default / Flannel)**: The kernel wraps the inner Pod packet inside an outer UDP packet (`src=192.0.2.102`, `dst=192.0.2.103`, UDP port `8472` for VXLAN). The physical switch only sees node IPs and forwards it normally.
-4. **In BGP routed mode (Calico / Cilium BGP)**: No outer wrapper is added. The network routers know `10.0.2.0/24 -> 192.0.2.103` and forward the raw packet directly.
+4. **In BGP routed mode (Calico / Cilium BGP)**: No outer wrapper is added. The network routers know `10.0.2.0/24 -> 192.0.2.103` and forward the raw packet directly. (BGP, Border Gateway Protocol, is the language in which routers tell each other which addresses they can reach.)
+   * *Which one is better?* The overlay works on nearly every network, and nobody must talk to the network team. The price: wrapping costs a little work, and a firewall between the nodes sees only node addresses. Routing saves this work, and firewalls and monitoring see the real Pod addresses. But the routers must take part.
 5. `knode-03` receives the packet on `ens34`, unwraps the VXLAN header (if used), looks up `10.0.2.42`, and delivers the packet through Pod C's `veth` pair. Pod C still sees source IP `10.0.1.15`.
 
 #### Flow 3: Node-to-Pod
@@ -380,6 +595,9 @@ Suppose `mart-banking` (`10.0.1.15`) calls `http://mart-sales:8080`, whose `Clus
 ### 🔎 Going deeper (optional, skip on first read): why one name causes eight questions (`ndots`)
 
 CoreDNS runs as a Deployment in the namespace `kube-system`, usually with two Pods. In front of it is a Service with the old name `kube-dns`.
+
+Nobody writes the names into this phone book by hand. CoreDNS watches the API server. When you create a Service, the control plane gives it an address, CoreDNS sees the new object, and the name works a moment later, without a restart. Besides `A` and `AAAA`
+entries there are `SRV` entries. An `SRV` entry also tells the port, if the port of the Service has a name.
 
 When `kubelet` starts a Pod, it writes `/etc/resolv.conf` inside the container:
 
@@ -607,6 +825,12 @@ kubectl get endpointslices -l kubernetes.io/service-name=web
 ```
 
 **What you should see:** three addresses. (Only two? Wait a moment, and repeat.) You told only the Deployment. The Service noticed it by itself.
+
+Would you like to see it happen? Open a second terminal, and run the command with `-w` (watch) at the end. Then change the number of copies in the first terminal. A new line appears with each change. `Ctrl+C` ends the watching. At the end, set the number back to `3`, because the next steps expect three copies.
+
+```bash
+kubectl get endpointslices -l kubernetes.io/service-name=web -w
+```
 
 ### 6.3 Call it by name
 
@@ -1326,6 +1550,14 @@ Now without the shop, and with less help. You need only your `kind` cluster. **B
 2. (Optional, from the 🔎 block "more about lists and policies".) **Why** did Kubernetes replace single `Endpoints` objects with `EndpointSlices` (GA in v1.21) for large Services?
 3. **Why** can setting `externalTrafficPolicy: Local` break traffic even though it fixes the SNAT client-IP problem?
 
+**Extra questions for 3.8 to 3.12**
+
+4. A team uses DNS round robin for three machines. One machine is broken. Why do some customers still get errors after an hour?
+5. Your status page uses the same DNS provider as your shop. Why is this a bad idea?
+6. A log shows the same caller address for every request. The service stands behind a reverse proxy. What is the reason, and where is the real address?
+7. Private data to a partner sometimes travels through the VPN and sometimes over the open internet. Both ways "work". Why is this worse than a connection that never works?
+8. A database address moves from machine A to machine B. What does the calling program notice?
+
 ### B. Predict the output
 
 Write down your guess first.
@@ -1398,6 +1630,12 @@ Write a YAML manifest for a **Headless Service** named `nats-cluster` in namespa
 1. Because `ClusterIP` is a **virtual IP** implemented as kernel routing/NAT rules (`iptables`, `nftables`, `IPVS`, or eBPF maps) by `kube-proxy` or Cilium, not bound to any physical or virtual interface.
 2. A single `Endpoints` object stored every Pod IP in one `etcd` key, forcing every node to download the whole giant list whenever a single Pod changed. `EndpointSlices` split endpoints into chunks of up to 100 IPs so updates are small and fast.
 3. Under `externalTrafficPolicy: Local`, a node only delivers traffic to Pods running locally on that same node. If an external load balancer or L2 VIP sends traffic to a node with no ready local Pod, that node drops the packet.
+
+4. The DNS server does not know that the machine is broken, and continues to give out its address. Many programs also keep an old answer for a long time.
+5. If the provider fails, the shop *and* the page that should inform the customers disappear together.
+6. The proxy makes the second connection, so the service sees the proxy's address. The real one is in the header `X-Forwarded-For`, if your own proxy writes it.
+7. Nobody notices the wrong way, because there is no error. A connection that never works is found in the first test.
+8. Open connections break, and unfinished transactions are lost. The program must connect again, and repeat only what is safe to repeat.
 
 #### B. Predict the output
 1. `describe service` shows **one** address with port 8080: only the ready Pod. `get endpointslices` shows **two**. The second one is marked with `ready: false` inside the object, and gets no requests. The extra label `env: prod` does not matter.
@@ -1497,5 +1735,6 @@ Lesson 0017 teaches `curl` from the first step.
 
 * **The Kubernetes Book** (Nigel Poulton) — Chapter 7 for Services, and Chapter 10 for names and DNS.
 * **Kubernetes: Up and Running**, 2nd edition — Chapter 7, "Service Discovery". It is from 2019 and still talks about `Endpoints` instead of EndpointSlices.
+* **Release It!**, 2nd edition (Michael T. Nygard) — Chapter 7 for machines with several networks, and Chapter 9, "Interconnect", for DNS, load balancers, discovery and moving addresses.
 * **Fundamentals of DevOps and Software Delivery** (free online, gruntwork.io) — Part 7, about networks in general.
 * The official documentation at kubernetes.io: "Service" and "DNS for Services and Pods".

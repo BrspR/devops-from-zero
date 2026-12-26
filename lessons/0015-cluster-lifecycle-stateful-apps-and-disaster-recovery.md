@@ -30,6 +30,8 @@ On Windows, use a WSL terminal, as in the earlier lessons. On macOS, all command
 3. **Third sitting (backups):** Section 3.6. Then do Part D.
 4. **Fourth sitting (staying calm):** Sections 3.7 to 3.9, and the stories in Section 9. Then do the exercises.
 
+Sections 4 and 5 are for looking things up, for example when you must choose between your own cluster and a rented one (5.4).
+
 **Do you want a quick success first?** Start with Part D. It needs only Docker. You delete a database and bring it back.
 
 You can skip Part E and every block marked "🔎 Going deeper" on the first read. The exercises do not need them. Large companies have whole teams for these tasks. Nobody expects you to master them quickly.
@@ -322,6 +324,14 @@ A database is like an accountant with years of notes. You cannot replace this pe
 
 A Deployment is made for cashiers. The Pods have random names, such as `web-74b7897c8d-x9z2p`, and nobody misses one.
 
+#### Should the database live in the cluster at all?
+
+Data is the hardest thing to move into a cluster. The copies are not equal, some steps were always done by hand, and the old data must come along. So you have three honest choices:
+
+1. **Leave it outside.** The old server or a rented database stays where it is. A Service gives it a name inside the cluster (Lesson 0009, Section 3.14). You can move it later, or never.
+2. **One single Pod with a good disk.** There is no copying of data, so nothing about copying can break. If the node dies, or when you update, the database is away for some minutes. This is no worse than one normal server. For a small program, it can be the right choice. Use a StatefulSet (the next heading explains it) with `replicas: 1`, and not a bare Pod. Nobody brings a bare Pod back.
+3. **Several copies that follow each other.** This is for data that must always be there. It needs the most knowledge, or an operator (see below).
+
 #### StatefulSet: a fixed name and an own locker
 
 A **StatefulSet** gives three promises:
@@ -346,12 +356,16 @@ Many beginners start three PostgreSQL Pods in a StatefulSet and believe that the
 
 A StatefulSet manages Pods, names and disks. It knows nothing about SQL. It cannot copy rows from one Pod to another. It cannot decide which copy is the boss.
 
+How do copies find each other without help? The fixed names and the fixed order make it possible. Each Pod runs the same small start script, often from a ConfigMap. The script looks at its own name. "I am `db-0`, so I start the group." "I am `db-1`, so I wait until `db-0` answers, and then I join." This works for the first start. But such a script does not know what to do on a bad day, when `db-0` is gone.
+
 For this you need an **operator**. An operator is a program with the knowledge of an experienced administrator. For PostgreSQL, Paloma uses **CloudNativePG** (short: CNPG). It does this work:
 
 * It chooses one Pod as the **primary**. Only the primary accepts changes.
 * It keeps the other Pods, the **replicas**, up to date. They receive every change from the primary.
 * If the primary dies, it makes a replica the new primary. This is called **failover**.
 * It creates backups.
+
+**Must a database run in Kubernetes at all?** No. It needs experience with Kubernetes *and* with the database. If your team is small and you are in a cloud, a **managed database** is often the better choice. The provider then does the copies, the failover and the backups, and you pay for it.
 
 The database cluster at Paloma is called `store-pg`, and its Pods are `store-pg-1`, `store-pg-2` and `store-pg-3`. Programs do not connect to a Pod directly. They use the Service `store-pg-rw` ("read and write"). It always leads to the current primary. `store-pg-ro` ("read only") leads to the replicas.
 
@@ -365,6 +379,8 @@ The database cluster at Paloma is called `store-pg`, and its Pods are `store-pg-
 > * **`persistentVolumeClaimRetentionPolicy`** (stable since 1.32) decides whether disks are deleted when you scale down (`whenScaled`) or delete the StatefulSet (`whenDeleted`). The default is `Retain`, which means "keep".
 > * **`podManagementPolicy: Parallel`** starts all Pods at the same time.
 > * With network storage, a Pod can move to another node and take its disk with it. With `local-path` storage, the disk is a folder on one node, so the Pod must stay there.
+> * **When a node goes silent**, a StatefulSet is careful. Perhaps the node is dead. Perhaps only its network is broken, and the old Pod still writes. Two Pods with the same name could then damage the data. So the Pod hangs in `Terminating`, and *no* replacement starts.
+> * A person must first make sure that the machine is really switched off. Then they remove the node from the cluster, or mark it with the taint `node.kubernetes.io/out-of-service`. After that, the new Pod starts elsewhere with the same name and the same network disk. Some clouds do this step for you.
 > * **NATS JetStream** is another stateful system at Paloma. It passes messages between programs and stores them. It runs as a StatefulSet with three Pods. Its members agree with Raft, like etcd. A PDB with `maxUnavailable: 1` makes sure that a drain moves only one at a time.
 
 ---
@@ -405,6 +421,18 @@ The line shows one day. The base backup stands at the left. The WAL follows it a
 
 > ⚠️ **The diary alone is worthless.** WAL without a base backup is a list of changes without a beginning: "add 5 to the value", but nobody knows the value. This really happened at Paloma. Thousands of WAL files were saved, every light was green, and nothing could have been restored. Section 9 tells the story.
 
+**And a photo of the whole disk?** The storage system can also copy the complete disk of a machine. This needs no knowledge about the database, and the restored machine is exactly like the old one. But the photo is large, because it contains the operating system too. And it may catch the database in the middle of a write. PostgreSQL can usually repair this from its diary, if all its files are in the *same* photo. Read the advice of the makers before you depend on it.
+
+| | Photo of the disk | Dump | Base backup + WAL |
+| :--- | :--- | :--- | :--- |
+| Can go back to | The moment of the photo | The moment of the dump | Any second |
+| Size | Large | Small | Large, because each change is kept |
+| Moves to another version or system | Rarely | Easily | Only to the same main version |
+
+**Three ways to lose data.** The data can be **gone**. It can be **wrong**, because a bug or a person changed it. Or it can be there, but **unreadable**: it is encrypted, and the key is lost. A copy on another server helps only against the first. For the third, keep a copy of the key in a safe place that is *not* next to the backup, and practise a restore with it.
+
+It also helps to encrypt the backup with a different key than the original. (A photo of the disk, or a replica, usually keeps the same key.)
+
 #### Where should backups live?
 
 A well-known rule is **3-2-1**: three copies, on two kinds of storage, one of them in another place. The last part is the most important. At Paloma, backups first go to MinIO, a storage program *inside the same cluster*, on one node. So they must also be copied to a different place.
@@ -419,7 +447,11 @@ flowchart LR
 
 In words: the primary sends its changes to the replica, and its diary to the storage. The replica produces the nightly full copy, so that the primary has less work. Then everything is copied to a place outside the cluster. Without the last arrow, one broken disk could destroy the storage with all backups.
 
+**Protect a backup like the original.** It contains the same customer data. Many thefts did not touch the busy, well-guarded database. Somebody found an old copy in a forgotten place. So encrypt backups, limit who can read them, and delete them when they are too old (Lesson 0037).
+
 > 📋 **A backup exists only after a successful restore.** Before that, it is a file and a hope.
+
+Practise in two ways. A few times per year, a *person* does it with the written steps, so that the steps stay correct and nobody is afraid of them. And a *job* does it regularly: it restores the newest backup into an empty test database, asks a few questions with known answers, and sends an alert if something is wrong.
 
 **Now try it.** Part D in Section 6 is the most valuable exercise of this lesson. You need only Docker.
 
@@ -578,6 +610,19 @@ Many teams use both.
 | **A big mistake hits** | Everybody | One cluster |
 | **Good for** | Teams that trust each other | Production and testing, strangers, strict rules |
 
+### 5.4 Your own cluster, or a rented one?
+
+| | You build it | You rent it (EKS, GKE, AKS and others) |
+| :--- | :--- | :--- |
+| Control plane, etcd, their backups | Your work | Work of the provider |
+| Upgrades | You choose the day, and you do them | Started with a click, but there is a last date |
+| Freedom | Every setting is yours | The provider has decided some things for you |
+| People | Needs a team that can do this at night, too | A small team is enough |
+
+In words: a small company usually rents, so that its few people can care for the product. Building your own makes sense if you must run on your own machines, if you need special settings, or if you are large enough for a team of its own. Between the two, there are products that help you with the installation on your own machines.
+
+One more point about freedom. Kubernetes has young functions that are still being tried out. They are called **alpha**, and they are switched off at first. In your own cluster you can switch them on. A rented one usually does not allow it, or only in special test clusters.
+
 ---
 
 ## 6. Commands and Hands-On
@@ -728,6 +773,34 @@ kubectl delete pdb web
 ```bash
 kubectl delete deployment web
 ```
+
+### 🔎 Going deeper (optional, skip on first read): pull the plug
+
+A drain is a polite goodbye. A real power failure is not. You can try this too, because each node of your practice cluster is one container. Start two copies again, as in step A1. Look where they run:
+
+```bash
+kubectl get pods -o wide
+```
+
+Then stop one node:
+
+```bash
+docker stop lab-worker2
+```
+
+```bash
+kubectl get nodes
+```
+
+After about a minute, `lab-worker2` shows `NotReady`. The Pods on it are still in the list. Kubernetes waits about five minutes, because perhaps only the network is broken. Then new Pods appear on the other node. This waiting time surprises many people. It is the reason why one copy is not enough for an important program.
+
+Bring the node back, and wait until it is `Ready`. Then delete the Deployment, as in step A8.
+
+```bash
+docker start lab-worker2
+```
+
+Some people build a small cluster from old computers or tiny boards at home, and really pull the cable. It costs a little money and a weekend, and you will never forget what you see.
 
 ### Part B — A StatefulSet keeps its name and its disk
 
@@ -1743,6 +1816,7 @@ Repeat Part D, but simulate time. If you deleted the container, begin with Step 
 2. Why is an etcd snapshot not a backup of your customer data?
 3. Why are namespaces alone not enough to separate two teams that do not trust each other?
 4. Why should you not restart chrony on a machine with a running database?
+5. A small program may be away for ten minutes, but its data must not be lost. Do you need three database copies? (Section 3.5)
 
 ### B. Predict the output
 
@@ -1839,6 +1913,8 @@ A *capstone* is a final project. It joins what you learned in Lessons 0001 to 00
 **A3.** All Pods on a node share the same Linux kernel. Without a NetworkPolicy they can reach each other over the network. And without limits, one team can use up the CPU or the disk of the other. A namespace only separates names and rights.
 
 **A4.** After a start, chrony may correct the clock with one jump. Many programs, and also logs and timestamps, do not expect time to jump. `chronyc add server` corrects the clock slowly.
+
+**A5.** No. One Pod with a good disk is enough, in a StatefulSet with `replicas: 1`. When the node dies, it is away for a while. You still need backups. Copies do not protect you from a wrong `DELETE`, and one disk can break.
 
 **B1.** First `nats-2` stops, then `nats-1`. `nats-0` stays. All three disks stay too, because `whenScaled` is `Retain`. If you scale up again, the Pods find their old data.
 

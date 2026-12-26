@@ -89,7 +89,7 @@ Think of an office building.
 
 You have twenty web apps. Without a front door you need twenty public addresses, twenty certificates, and twenty places where you check a login.
 
-With one front door you have one address, one place for certificates and one place for the login. The apps behind it need to know nothing about this.
+In a cloud, each Service of the type `LoadBalancer` can also cost money every month. With one front door you have one address, one bill, one place for certificates and one place for the login. The apps behind it need to know nothing about this.
 
 A Service of the type `LoadBalancer` alone cannot do this job. It works on Layer 4: it sees "address and port", like a postal worker who reads only the envelope. To sort by `/banking` or `/auth`, somebody must open the letter. This is Layer 7.
 
@@ -254,7 +254,9 @@ For the front door you need two things:
 
 Think of a restaurant. The Ingress is the menu. The controller is the cook. A menu without a cook makes nobody full.
 
-**This is the most common surprise.** You create an Ingress in a new cluster. `kubectl` says `created`. And nothing happens, because Kubernetes brings no controller along. You must install one. Well-known ones are Traefik, HAProxy, Contour and Apache APISIX. (The widely used project "Ingress-NGINX" has been retired. You will still meet it, but do not choose it for something new.)
+**This is the most common surprise.** You create an Ingress in a new cluster. `kubectl` says `created`. And nothing happens, because Kubernetes brings no controller along. This is on purpose: there are many good ones, and the choice is yours. You must install one. Well-known ones are Traefik, HAProxy, Contour and Apache APISIX. (The widely used project "Ingress-NGINX" has been retired. You will still meet it, but do not choose it for something new.)
+
+In a cloud, there is a second kind of cook. Some controllers do not carry the traffic themselves. They set up a load balancer of the cloud for you. You have less to run, but you pay for it.
 
 How does the controller know where a request should go? It reads two things:
 
@@ -263,13 +265,34 @@ How does the controller know where a request should go? It reads two things:
 
 So many websites can share one address.
 
+What if no rule fits? Then the controller answers with its own `404` page. Or you name a Service for this case in the field `defaultBackend`, for example one with a friendly "page not found". This Service is called the **default backend**.
+
+**The name must lead to the door.** The controller has one public address. In the DNS of your domain, you add one entry for each host name:
+
+* an **A record**, if you have an address: `shop.example.com` → `192.0.2.80`;
+* a **CNAME record**, if your cloud gives you a name and no address: `shop.example.com` → `lb-17.cloud.example`.
+
+Many names may point to the same door. For a test without DNS, write a line such as `192.0.2.80 shop.example.com` into the file `/etc/hosts` on your own computer. Do not forget to remove it afterwards.
+
+**Which rule wins?** If several paths fit, the longest one wins. `/a/pictures` beats `/a`.
+
+**The path stays as it is.** A rule sends `/reports` to the app `reports`. The app then receives a request for `/reports`, and *not* for `/`. If it only knows `/`, it answers 404. Many controllers can cut the path off (**rewriting**). Be careful. The pages of the app often contain links such as `/login`. Without the first part, this link leads to a different app. It is safer to give each larger app its own host name: `reports.example.com`.
+
+**Several Ingress objects become one.** The controller reads all Ingress objects and puts them together. This has some traps:
+
+* An Ingress can only point to Services in its *own* namespace.
+* But two teams in two namespaces can both write a rule for `shop.example.com`. If the rules contradict each other, there is no fixed answer to who wins. It depends on the controller. So decide in the company which team may use which name.
+* A special note (annotation) usually holds for the *whole* Ingress object. If only one path needs it, put this path into a second Ingress object. And check notes twice: a typing mistake in a note gives no error.
+
 👉 **Now try 6.5.** You install a controller, and put two apps behind one door.
 
 ### 3.6 HTTPS ends at the front door
 
 Customers use `https://`. The connection is encrypted with **TLS**. For this the server needs two files: a **certificate** and a **private key**. In Kubernetes both are stored in a Secret (Lesson 0011).
 
-Usually only the front door has them. It opens the encryption, reads the request, and passes it on inside the cluster. This is called **TLS termination**. The advantage: only one place must renew certificates.
+Usually only the front door has them. It opens the encryption, reads the request, and passes it on inside the cluster. This is called **TLS termination**. The advantage: only one place must renew certificates. The price: behind the door, the request usually travels as plain, readable HTTP. If this is not acceptable for you, a *service mesh*, an extra layer between the Pods, can encrypt that part too (3.8).
+
+Certificates run out after some months. Let a program renew them. **cert-manager** is widely used for this. It runs in the cluster, asks a certificate office such as Let's Encrypt, proves that the domain is yours, and writes the new certificate into the Secret. Let's Encrypt costs nothing.
 
 If the Secret has a wrong name, the visitor often sees a warning in the browser, because the controller shows a certificate of its own.
 
@@ -296,6 +319,10 @@ Some products have their own objects too. At Paloma the rules for APISIX are wri
 A **service mesh** looks after the calls *between* Pods. It can encrypt each call, prove who is calling, repeat a failed call, and measure everything. The apps need no change.
 
 It also brings many new parts that can fail. A good rule: **if you cannot say which problem it solves for you, you do not need it yet.** For many companies a network plug-in with policies and one front door are enough.
+
+One more thing that a mesh can do: **mirroring**. It sends a copy of the real requests to a new version and throws its answers away. So you test with real traffic, and no customer notices. Be careful with requests that change something. The copy of an order must not be written into the real database a second time.
+
+Identity is the other strong point. A first rule says "nobody may call anybody". Further rules then allow single calls, such as "the shop page may read from the price service". The mesh does not look at the address. It looks at a certificate that it gave to each service. One program needs an exception: the page that customers open. Their browsers have no such certificate.
 
 ---
 
@@ -1194,7 +1221,7 @@ spec:
 
 **In words:**
 
-* **`ingressClassName`** says which controller should do the work. If no controller has this name, nothing happens.
+* **`ingressClassName`** says which controller should do the work. If no controller has this name, nothing happens. If you leave the line out, the class that is marked as the default is used. With two controllers and no default, it is not clear who feels responsible: perhaps nobody, perhaps both.
 * **`tls`** says: for `paloma.example`, use the certificate from the Secret `paloma-tls`. It must be in the same namespace.
 * **`rules`** says: a request for the host `paloma.example`, with a path that begins with `/banking`, goes to the Service `mart-banking`, port 80.
 * The app receives the path *with* `/banking`. If it does not expect this, the path must be cut. Each controller has its own way to do so.

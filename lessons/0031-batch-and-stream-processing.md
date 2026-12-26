@@ -28,9 +28,15 @@
 | Sitting | Read | Then do |
 | :--- | :--- | :--- |
 | First | Sections 1 and 2, then 3.1 and 3.2 | 6.1: MapReduce with four commands |
-| Second | 3.3 to 3.7 | 6.2 to 6.7: a message broker, a crash and a poison message |
-| Third | 3.8 and 3.9 | 6.8 and 6.9: changes from a database, and windows |
-| Fourth | Sections 4, 5 and 7 to 9 | The exercises, then 6.10 |
+| Second | 3.3 to 3.5 | 6.2 to 6.5: a message broker, and two readers |
+| Third | 3.6 and 3.7 | 6.6 and 6.7: a crash and a poison message |
+| Fourth | 3.8 and 3.9 | 6.8 and 6.9: changes from a database, and windows |
+| Fifth | Sections 4, 5 and 7 to 9 | The exercises, then 6.10 |
+| Later, one or two per day | 3.10 to 3.20: the same ideas, one level deeper | Nothing to type. Draw a small picture for each one |
+
+The lab can wait between two sittings. If you restarted your laptop, continue with `docker start nats-lab`, and open the toolboxes again with step 3 of 6.2. For 6.9, continue with `docker start pg-cdc`.
+
+⚠️ The stream in this lab forgets messages after one day, on purpose. If you do 6.6 a day later, the orders are gone. Then delete the stream with `nats stream rm ORDERS -f` in a toolbox, and repeat 6.4 and 6.5. It takes a few minutes.
 
 **New words in this lesson**
 
@@ -51,6 +57,16 @@
 | Lag | How many messages are still waiting |
 | CDC | Change Data Capture: turning changes in a database into messages |
 | Window | A slice of time, for example "each minute" |
+| Shuffle | Moving data so that equal keys arrive at the same machine |
+| Join | Bringing two piles of data together by a common key |
+| Workflow | A chain of jobs. Each one uses the result of the one before |
+| Dataflow engine | A tool that plans a whole chain of steps as one job (Spark, Flink) |
+| Checkpoint | A saved state, from which a program can continue after a crash |
+| Webhook | "Call this web address when something happens" |
+| Consumer group | Several copies of one service that share the messages |
+| Event sourcing | The list of events is the truth, the state is calculated from it |
+| CQRS | Writing and reading use different shapes of the data |
+| Watermark | A mark in a stream: "nothing older than this will come" |
 
 ---
 
@@ -112,7 +128,11 @@ With messages, the order service writes one sentence: "Order 17 was placed." The
 | The sender must know every receiver | New receivers can join, and the sender does not change |
 | You get an answer at once | You do **not** get an answer |
 
-The last line is the price. If you need the answer now ("Is the card valid?"), use a direct call.
+There is a second gain, and it grows with the company. If ten services call each other directly, there can be dozens of connections, and each one has its own address, format and login. With a message system, each service needs only one connection: the one to the post office.
+
+Messages also help on a wild day. If ten times more orders arrive, the letters wait in the pile. The mail service works through them at its own speed, and does not fall over.
+
+The last line of the table is the price. If you need the answer now ("Is the card valid?"), use a direct call.
 
 ### Why batch, if streams are faster?
 
@@ -166,7 +186,9 @@ Here is the most important difference in this lesson.
 
 **A queue** is a pile of letters. A worker takes a letter, does the work, and the letter is **gone**. Many workers share the pile. RabbitMQ is well known for this.
 
-**A log** is a diary. New lines are written at the end. Nothing is removed when somebody reads. Every reader has a **bookmark**: "I have read up to line 41". Kafka is well known for this.
+**A log** is a diary. New lines are written at the end. Nothing is removed when somebody reads. Every reader has a **bookmark**: "I have read up to line 41". (You know a tiny version: `tail -f app.log` reads a file and waits for the next line.) Kafka is well known for this.
+
+A broker holds many logs or queues, so each one needs a name. In Kafka, a named log is called a **topic**. In NATS, each message carries a **subject**, for example `orders.placed`. It is like the address on a letter.
 
 ```text
 QUEUE                              LOG
@@ -273,7 +295,7 @@ A producer sends 100 messages per second. The consumer manages 80. Every second,
 
 | Answer | Example |
 | :--- | :--- |
-| Store them | The stream grows. This is good for a short rush, and bad for ever |
+| Store them | The stream grows. This is good for a short rush, and bad for ever. Find out *before* the rush: does your broker crash when its memory is full, or does it write to the disk and become slower? |
 | Slow down the producer | "Back pressure" (Lesson 0032) |
 | Throw some away | Fine for temperature values, terrible for orders |
 
@@ -283,7 +305,7 @@ Watch the lag. A lag that goes up at noon and comes down at three is healthy. A 
 
 A shop has a database, a search engine and a cache. After an order, all three must change. The tempting solution is **dual write**: the app writes to all three. But what if the second write fails? Or if two apps write in a different order? Then the three do not agree, and nobody notices.
 
-A better idea: write **only** to the database. The database already has a diary of all changes, the WAL (Lesson 0028). Read that diary, and turn each change into a message. This is **change data capture**, or CDC.
+A better idea: write **only** to the database. The database already has a diary of all changes, the WAL (Lesson 0028). Read that diary, and turn each change into a message. This is **change data capture**, or CDC. (There is also a simple way: copy the whole table to the search engine every night. It works, but the search is up to a day behind.)
 
 ```text
  app ──► database ──► WAL ──► CDC tool ──► stream ──┬──► search engine
@@ -304,7 +326,7 @@ A well-known CDC tool is Debezium.
 A phone records a game score at 12:00 in the tunnel of a subway. It has no network. At 12:20 it sends the score. Which time counts?
 
 - **Event time**: when it happened, 12:00.
-- **Processing time**: when your system saw it, 12:20.
+- **Processing time**: when your system saw it, 12:20. This is simpler, and good enough if messages always arrive at once.
 
 If you use processing time, a service that was down for an hour seems to have a huge rush afterwards. The rush never happened. So use event time for questions about the real world.
 
@@ -313,7 +335,7 @@ To count "per minute", you cut time into **windows**:
 | Window | Picture | Question it answers |
 | :--- | :--- | :--- |
 | Tumbling | `[0–1)[1–2)[2–3)` | "How many per minute?" |
-| Hopping | `[0–5)[1–6)[2–7)` | "In the last 5 minutes, updated every minute" |
+| Hopping | `[0–5)[1–6)[2–7)` | "In the last 5 minutes, updated every minute". It is built by adding up five small tumbling windows |
 | Session | `[...]   [.....]` | "One visit, until the user is quiet for 30 minutes" |
 
 With event time, there is one difficult question: **when is a window finished?** At 12:01, can you publish the result for 12:00? The phone in the tunnel is still missing. You must choose: wait a little and be more complete, or be fast and correct the result later. No tool can make this decision for you.
@@ -322,12 +344,297 @@ With event time, there is one difficult question: **when is a window finished?**
 
 > #### 🔎 Going deeper (optional, skip on first read)
 >
-> - **Partitions and order.** In Kafka, a topic is divided into partitions. The order is only kept inside one partition. If all messages of one order must stay in sequence, use the order number as the key.
-> - **Head-of-line blocking.** In a log with a plain bookmark, one slow message blocks everything behind it. NATS avoids this with one ack per message. The price is that messages can overtake each other.
-> - **Log compaction.** Some logs can keep only the newest message for each key. Then the log is like a table: a new reader starts at the beginning and gets the current state of everything.
-> - **Event sourcing.** Some teams store only events ("item added", "item removed") as their truth. The current state is calculated. You gain a full history. You pay with more complicated reading, and with the question of how to delete personal data.
-> - **Batch and stream together.** Some companies had both for the same number: a quick stream and a slow, exact batch. Maintaining the same logic twice is painful. Modern engines can run the same code on old and new data, so replaying a log replaces the second system.
-> - **State in stream processors.** A program that counts per minute has numbers in its memory. After a crash they are gone. So these engines save their state regularly (checkpoints), and continue from there.
+> - **Batch and stream together.** Some companies had both for the same number: a quick stream and a slow, exact batch. Maintaining the same logic twice is painful. Modern engines can run the same code on old and new data, so replaying a log replaces the second system. (More in Lesson 0039, Section 3.4.)
+> - **Where to find more.** Order and partitions: 3.14. Logs that keep only the newest message per key: 3.15. Events as the truth: 3.16. What a stream program does after a crash: 3.20.
+
+> 🔎 **From here to 3.20, everything goes deeper.** On the first read, skip it and continue with Section 4. The labs do not need it. Only question 5 of the Knowledge Check in Section 12 comes from here (3.12).
+
+### 3.10 More about batch: small tools and big piles
+
+**Three kinds of systems.** You judge each one differently:
+
+| Kind | Who waits? | You measure |
+| :--- | :--- | :--- |
+| Online service | A person, right now | Response time, and "is it reachable?" |
+| Batch | Nobody | Throughput: how long for the whole pile? |
+| Stream | Nobody directly, but soon | Delay behind the present |
+
+**Count in memory, or sort?** To count products, a small program can keep a list in memory: book 4, lamp 1. This is fast, if the list of *different* products fits into memory. The number of lines does not matter. If the list does not fit, sort first, as in 6.1. The `sort` command sorts small pieces, writes them to disk, and merges them. So it can sort a file that is larger than your memory. This is the same trick as in Lesson 0028 (LSM trees).
+
+**Why do small Unix tools fit together so well?** Five habits, and all five are good for big systems too:
+
+- **Small and early.** Each tool does one thing. `sort` does not count, because `uniq` can do that. Try a first version after days, not after years. Throw clumsy parts away and build them again.
+
+- **One shape for everything.** Each tool reads bytes and writes bytes, mostly lines of text. So any tool can follow any other, even if the authors never met. The weak side: "column 3" is only a number. Nobody tells you what it means. Formats with named fields (Lesson 0028) repair this.
+
+  The web has such a common shape too: with a link, any page can point to any other page in the world. Most apps are not so friendly. Try to send your shopping history from a shop into a spreadsheet.
+- **The tool does not know where its data comes from.** It reads the standard input and writes to the standard output. *You* connect the pipes. So the work and the wiring are separate, and your own small program can join in. (One input and one output are easy. Several at once are not.)
+- **The input is never changed.** Try as often as you like.
+- **You can look inside.** Stop the chain after any step and look at the result. Or save it to a file, and continue from there.
+
+The limit is one machine. For more, you need the next section.
+
+### 3.11 One job on a thousand machines
+
+**First: a shared disk without a special device.** A **distributed filesystem** makes one large disk out of the normal disks of many computers. Each file is cut into blocks, and each block is stored on several machines. One server remembers where the blocks are. HDFS from the Hadoop project is the classic one. The other way is one expensive storage machine that all others share. Normal disks are much cheaper, and you can add more at any time.
+
+Today, many teams use **object storage** (like S3 or MinIO) for this.
+
+Instead of full copies, some systems store clever extra pieces, from which a lost block can be calculated. This is called **erasure coding**. It needs less space.
+
+**Then: how the job runs.**
+
+1. The input has many blocks. For each block, there is one **map task**. If possible, it runs on a machine that already has the block. *It is cheaper to move the program than the data.* (With object storage, this advantage is gone. The data lives in one place, and the computers in another.)
+2. The map task takes out a key and a value from each line, for example "book, 1". One line can also give several pairs, or none.
+3. It decides with a hash of the key which reduce task gets the line. (You choose how many reduce tasks there are.) Then it sorts, and writes to its local disk.
+4. Each reduce task collects its parts from all map tasks, and merges them. This moving around is the **shuffle**. In spite of the name, nothing is random.
+5. Now all lines with "book" are neighbours, and one function call can count them.
+
+You only write two small functions. They never see the network. The key works like an address on a letter: everything with the same key arrives at the same table.
+
+**Often one job is not enough.** "Count the products" is one job. "And now the top ten" is a second one, because it must sort again. Real reports are chains of many jobs, called a **workflow**. A job may only start when the one before it is completely finished. Tools such as **Airflow** take care of this.
+
+**What if a machine dies in the middle?** The framework starts only this task again, on another machine. Half results are thrown away. This is safe for one reason: the input never changes, and the task touches nothing else. If your *code* has the mistake, the task fails again and again. After a few tries, the whole job stops with an error.
+
+There is a nice story behind this. The method was made for data centres where batch jobs use the *leftover* machines. If an important service needs the place, the batch task is thrown out. So tasks did not die because of bad hardware, but on purpose. Kubernetes can do the same today, with priorities and **preemption** (Lesson 0012).
+
+**Where does the result go?** Often it is not a report for people. It is a search index, or a table "customers who bought this also bought…". How does it reach the website?
+
+- *Bad*: every task writes line by line into the live database. This is slow. A thousand tasks can knock the database down. And after a crash, half of the result is already visible.
+- *Good*: the job builds complete new files. The server loads them in the background, and then switches from old to new in one moment. If the new ones are wrong, switch back. These files never change again, so the server that reads them can be very simple.
+
+Is it not wasteful to build a complete search index every night, if only a few texts have changed? Yes. But it is easy to understand: all texts go in, one index comes out. If it takes too long, change the index step by step instead. That is stream processing (3.15).
+
+**The biggest gift: you can make mistakes.** If your code has a bug, repair the code and run the job again. The input is still there. In a normal database this does not work: rolling back the code does not repair the wrong data that it wrote. This is called **human fault tolerance**. It lets a team move faster, because few mistakes are final. And the same files can feed other jobs too, for example a job that compares today's result with yesterday's and warns you if it looks strange.
+
+> **🔎 Going deeper (optional, skip on first read)**
+>
+> **Data warehouse or data lake?** A warehouse wants clean tables first, and then very fast SQL. A lake (many files in a shared store) takes everything raw: logs, pictures, exports. You decide later what it means. Raw is quick to collect, and many teams can read it in their own way. And different tools can work on the same files, without copying them first. But the reader has the work of understanding it. Many companies do both: raw files first, then a job that cleans them, then the warehouse.
+>
+> **Short query or long job?** A warehouse query takes seconds. If a machine dies, start the query again. A job over many hours cannot do this, so it saves its steps to disk.
+
+### 3.12 Bringing two big piles together
+
+You have a pile of sales ("customer 7081 bought a lamp") and a table of customers ("customer 7081 lives in Rome"). Which products sell well in which town? You need both. This is a **join**.
+
+For *one* customer, a database with an index is much better. It jumps directly to the right row. A batch job has no index. It reads everything from the first line to the last. That is wasteful for one customer, and right for all customers together.
+
+**The slow way**: for each sale, ask the customer database. A billion sales are a billion questions over the network. You would also overload the database. And its answers change while you work, so a second run gives another result. So **take a copy of the customer table first**, for example from last night's backup, and put it next to the sales.
+
+Now there are three ways to join. Databases use the same three inside:
+
+| Way | How | When |
+| :--- | :--- | :--- |
+| **Sort-merge join** | Send both piles through the shuffle with the customer number as key. The customer and all of their sales arrive at the same table, the customer first. So a worker only has to remember one customer at a time | Always works. But sorting and moving is a lot of work |
+| **Broadcast hash join** | Each worker loads the whole *small* table into memory (or keeps it with an index on its own disk), and reads its part of the big pile | One side is small. Very fast, nothing is moved |
+| **Partitioned hash join** | Both piles are already cut by the same rule into the same number of pieces. So worker 5 only needs piece 5 of the customers and piece 5 of the sales | Both are large, but prepared |
+
+If both sides are also sorted already, a worker can read them side by side, like closing a zip. For all fast ways, you must know how the files are cut and sorted. So big installations keep a catalogue with this knowledge.
+
+**Grouping is the same trick.** "All clicks of one visit in the right order" means: use the number of the visit as the key, and everything lands at one table.
+
+**When one key is much too popular.** One free gift was added to ten million orders. All of these lines go to one poor worker, and everybody waits for this worker. It also shows that you cannot calculate the time of a job as "size divided by speed". The job is as slow as its slowest piece. Two solutions:
+
+- *For a join*: spread the lines of the gift over many workers, and give each of them a copy of the gift's record.
+- *For counting*: count in two steps. First each worker counts a part, then one adds the parts.
+
+### 3.13 After MapReduce
+
+**Why was it slow?** Between two jobs, everything goes to the shared disk, with several copies. The next job may not start until the slowest task has finished. And it sorts even when nobody needs sorted data.
+
+(For a result that other teams use too, writing to the shared disk is still right. It gets a known place, and nobody has to know who made it.)
+
+**Dataflow engines** (Spark, Flink) see the whole chain as one job. The plan of all steps and arrows is often called a **DAG**, a graph without circles. MapReduce is like writing every step into a file. A dataflow engine is like a Unix pipe:
+
+- Sorting happens only where it is needed.
+- Data between two steps stays in memory or on the local disk.
+- A step can begin as soon as the first lines arrive. (Not for sorting: the smallest line could be the very last one.)
+
+**But what if a machine dies, and its half results are gone?** The engine remembers the *recipe*: this part came from that input, with these steps. So it cooks the part again. Or it saves its state from time to time (a **checkpoint**) and continues from there.
+
+The recipe must give the same result each time. This is called **deterministic**. Random numbers, the current time, or a question to another service break this rule. So does a list that has no fixed order. Then the second try does not match the first, and later steps have mixed both. The engine must throw their work away too. (For random numbers there is a trick: always start with the same first number, the **seed**.) And if cooking takes much longer than saving, save it.
+
+**Say what you want, not how.** Today, you rarely write map and reduce by hand. You write SQL, or something similar with "join", "filter" and "group". A planner then chooses the best of the three joins, reads only the needed columns, and orders the steps.
+
+You can also type such commands one by one, look at the result, and try the next idea. If you need something special, for example working on pictures, you can still add your own code. So big data tools and big databases have become more and more alike.
+
+> **🔎 Going deeper (optional, skip on first read)**
+>
+> **Graphs.** Some questions follow lines between points: friends of friends, or links between web pages. A famous one is **PageRank**: a page is important if important pages link to it. You start with a guess, and improve it round by round, until the numbers hardly change.
+>
+> With MapReduce, each round reads *everything* again, even if only a small corner has changed. The **Pregel** model is better. Each point remembers its own state, and sends messages to its neighbours. In the next round, only points with new messages have to work. After some rounds, everything is saved, in case of a crash.
+>
+> The points must talk a lot over the network, because friends rarely live on the same machine. So here is a surprising rule: **if the graph fits on one computer, one computer is often faster than a whole cluster.** This is worth remembering for other data too.
+
+### 3.14 More about brokers
+
+**Do you need a broker at all?** There are simpler ways:
+
+- **Ask again and again** (polling): a consumer looks into a table every minute. For one minute, this is fine. For one second, most questions come back with "nothing new", and you pay for each of them. Then it is better to be *told*.
+- **Send directly**, without anything in the middle. A **webhook** is a common example: "Call this web address when a payment arrives." Metrics are often sent by UDP in the same spirit. This is quick. But if the receiver is offline, messages can get lost. A counter is then too low, and nobody notices. And if the sender crashes, its list of retries is gone.
+
+A broker takes this worry away from both sides. Programs may come, go and crash. The broker keeps the messages. The sender only waits until the *broker* says "I have it". It does not wait for the receiver. Check one thing in the settings: does the broker keep messages only in memory, or also on disk? If only in memory, they are gone after a crash of the broker.
+
+What if the sender needs an answer later? Then it puts a return address into the message: "please answer to the stream `answers-7`". This is called **request and reply**.
+
+**Is a broker a database?** Nearly. Look at the differences:
+
+| | Database | Classic queue |
+| :--- | :--- | :--- |
+| How long is data kept? | Until you delete it | Until it is processed |
+| How much is stored? | A lot | Should be little. Long queues become slow |
+| How do you choose data? | Any question | By subject or topic |
+| Does it tell you about news? | Usually not. You ask again | Yes. That is its job |
+
+A log (3.3) takes the best of both: it keeps data like a database, and it tells you about news like a queue.
+
+**Sharing and broadcasting.** Two different wishes are often mixed up:
+
+- **Share the work**: each message goes to *one* of the workers.
+- **Tell everybody**: each message goes to *every* interested service.
+
+Usually you want both. The three copies of the mail service share the messages. The statistics service gets all of them too. In Kafka, the three copies form a **consumer group**. In NATS, they use the same consumer name.
+
+**Sharing can destroy the order.** Worker 2 takes message 3 and crashes. Meanwhile, worker 1 has already finished message 4. Now message 3 comes again, *after* 4. If message 3 says "create" and message 4 says "change", you have a problem. No setting makes this disappear, as long as workers share freely.
+
+Kafka solves it in another way. A topic is cut into partitions, and Kafka gives whole partitions to workers, not single messages. Inside a partition, the order is safe. So if all messages of one order must stay in sequence, use the order number as the key.
+
+It is also quick: the broker keeps one bookmark for each partition, and not one ack for each message. Partitions can live on different machines. If a worker dies, another one takes over its partitions and begins at the last saved bookmark. So the last few messages may come twice.
+
+But there are two costs:
+
+- You cannot have more busy workers than partitions. Six partitions and ten workers: four sit idle.
+- One slow message stops its whole partition. This is called **head-of-line blocking**. NATS avoids it with one ack for each message. The price: messages can overtake each other.
+
+So the rule is: *slow, independent jobs* → a queue. *Many quick messages where order matters* → a log.
+
+**Old messages fall off.** A log on a disk is like a ring: when it is full, or too old, the oldest part is deleted. A large disk usually holds days or weeks. That is enough time for a person to repair a slow consumer, if an alert tells them. A reader that is too slow misses the deleted messages. But it only hurts itself, not the others.
+
+**Going back in time.** The bookmark belongs to the reader. So you can start a second copy of a program with yesterday's bookmark, let it write to another place, and compare. This makes repairs and experiments safe, like batch.
+
+### 3.15 More about change data capture
+
+**Why dual write goes wrong, even without any crash.** Two people change the same price at the same moment, one to 10 and one to 12:
+
+```text
+ time ─────────────────────────────►
+ database:       gets 10, then 12      → ends with 12
+ search engine:  gets 12, then 10      → ends with 10
+```
+
+**In words**: the two writes travel on different roads, and overtake each other. Now the database says 12, and the search says 10. No error appears anywhere. It stays wrong until somebody changes the price again.
+
+The real reason is that *nobody is the leader for both*. CDC repairs exactly this. The database becomes the leader, and the search engine becomes a follower (Lesson 0029). There is one order, and everybody uses it.
+
+Things to know before you use it:
+
+- **Reading the diary is better than triggers.** A **trigger** is a small program inside the database that runs after each change. It can fill a table with changes. But it slows down every write, and it breaks easily.
+- **Some databases do this work for you.** You subscribe to a table or to a question, and the database sends you each change. Then you need no extra tool that reads the diary.
+- **The followers are a little late.** The database does not wait for them. All the surprises of late copies (Lesson 0029) apply here too.
+- **A change of the table is a change for all readers.** If you rename a column, the consumers must understand it.
+- **A new reader needs a start.** The diary does not go back to the beginning. So first take a complete copy (a **snapshot**), and write down the position in the diary at that moment. Then continue from exactly there.
+- **Or use log compaction.** The log keeps the newest message for each key, and removes the older ones. A deleted row gets a small mark: "this is gone". (It is called a **tombstone**.) A new reader begins at line 1 and gets the complete current table. The size depends on the number of keys, not on the number of changes.
+
+### 3.16 More about event sourcing
+
+An accountant never uses an eraser. If a booking was wrong, a second booking corrects it. The balance is only the sum of all lines. **Event sourcing** does the same in software: the list of events is the truth, and the current state is calculated from it. You need no special product. A table to which you only add rows is enough, or a log.
+
+Even in a normal database, both views belong together. *The state is all changes added up. The changes are the history of the state.* You could say: the log is the truth, and the tables are a cache of its newest values.
+
+**The difference to CDC:**
+
+| | CDC | Event sourcing |
+| :--- | :--- | :--- |
+| Who knows about it? | The app knows nothing | The app is built around it |
+| What does a message say? | "Row 7 now looks like this" | "The customer cancelled seat 7" |
+| May old messages be removed? | Yes, the newest per key is enough | No. You need all of them |
+
+**Command and event.** "Please book seat 7" is a **command**. It can be refused. So you check it first. When it is accepted, it becomes an **event**: "Seat 7 was booked." An event is a fact. No reader can say no to it any more. If the customer cancels tomorrow, this is a *new* event. The old one stays true.
+
+If the check takes time, use two events: "Seat 7 was requested", and a little later "Seat 7 was confirmed".
+
+**What you win:**
+
+- You see *what happened*, not only the result. "The guest booked breakfast, and cancelled it an hour later" is interesting for the hotel. In a normal table it is lost.
+- After a bug, you can calculate everything again.
+- **Many views from one story.** A list for the customer, a search index, a report. Each has the shape that its reader needs. The same name may even stand in ten views. This is no danger, because all ten are calculated from the same log. For a new feature, build a new view next to the old one. When it works, switch, and delete the old one. This separation of writing and reading is called **CQRS**.
+- One action is one line in the log. You need fewer transactions over several tables. And if one program with one thread reads each partition, nobody can disturb it. It needs no locks.
+
+**What you pay:**
+
+- The view is a little late. The customer books a seat, and the page still shows it as free. You need a trick, as in Lesson 0029 ("read your own writes"). Or you save the event and the view in the same database, in one transaction.
+- Reading ten years of events takes time. So you also save the state from time to time.
+- The calculation must give the same result every time.
+- **Deleting is hard.** The law may say: remove this person. A new event "please forget" is not enough, because the old lines are still there. You must really rewrite history. And copies live on in backups and on disks. One common way is to encrypt the data of each person with an own key, and to throw away the key.
+
+### 3.17 What can you do with a stream?
+
+Three things: **save** it somewhere (a cache, a search index), **show** it to a person (an alert, a live chart), or **make a new stream** from it. Here are common jobs of the third kind:
+
+- **Look for a pattern.** "Three wrong passwords, and then a payment from another country." This is called **complex event processing**. It turns a database upside down. In a database, the data rests and questions come by. Here, the *question* rests and the data flows by.
+- **Search for news.** "Tell me when somebody nearby sells a red bicycle." Again, the questions are stored, and each new advert is compared with them.
+- **Count and compare.** Requests per second, the average of five minutes, "more than last Monday?".
+- **Keep a view fresh.** A table with the current stock, changed by each event. For this, "the last five minutes" is not enough. You need all events since the beginning, or a compacted log.
+
+Some tools *estimate* to save memory. For example, they can count different visitors with an error of about one percent. This is a choice, and not a weakness of streams. A stream can be exact.
+
+### 3.18 More about time
+
+**Messages arrive in the wrong order.** A user first clicks "search", then "buy". Two servers report it, and the second report is faster. Your program sees "buy" before "search". Only the event time can tell you the truth. It also makes a second run give the same result.
+
+**When a message comes too late for its window**, you have two choices:
+
+1. Ignore it. But count how many you ignore, and raise an alert if there are many.
+2. Correct the result, and publish it again. Then all readers must accept corrections.
+
+Some systems send a special mark: "from now on, nothing older than 12:01 will come". This is a **watermark**. When it passes, the window can be closed. But if phones make the time stamps, even this mark can be wrong.
+
+**Whose clock?** The clock of a phone can be wrong by hours, sometimes on purpose. A nice trick is to send three times:
+
+1. When it happened, by the clock of the phone.
+2. When the phone sent it, by the clock of the phone.
+3. When the server received it, by the clock of the server.
+
+Numbers 2 and 3 are nearly the same moment. So their difference shows how wrong the phone's clock is. Correct number 1 by this amount.
+
+**One more window**: a **sliding** window contains all events that are at most, for example, five minutes apart. It has no fixed borders. An event at 14:28 and one at 14:31 belong together, even if a border at 14:30 lies between them.
+
+### 3.19 Bringing two streams together
+
+In batch, both piles are complete. In a stream, the partner may come later, or never. So the program must **remember** things. (The sort-merge join from 3.12 does not work here. You cannot sort something that never ends.) There are three cases:
+
+| Case | Example | What must be remembered? |
+| :--- | :--- | :--- |
+| Stream and stream | An order, and the payment for it | All orders and payments of the last day |
+| Stream and table | A sale, plus the town of the customer | A local copy of the customer table |
+| Table and table | The lessons of a school, and who is in which class | Both tables. The result is a ready timetable for each pupil |
+
+**First case.** You must choose how long to wait. The payment can come after a second, or tomorrow, or never. Because of a slow network, it can even arrive *before* the order. So keep both sides, and look in both directions. "Never" is interesting too: somebody ordered and did not pay.
+
+**Second case.** Do not ask the database for each sale (Section 3.12 tells you why). Keep a copy inside the program, and use CDC to keep it fresh.
+
+**Third case.** If a lesson is moved, change the timetable of every pupil in this class. If a pupil changes to another class, take the old lessons out and put the new ones in. The timetable is a finished answer, kept fresh all the time.
+
+**A difficult question remains: which version?** Somebody moves to another town at 12:00. Is the order from 11:59 joined with the old address or the new one? Two streams have no common order. So a second run may give another result. If this matters, for example for tax rates, give each version its own number, and write this number into the order. The price: you must keep all old versions.
+
+### 3.20 A stream program crashes. What now?
+
+A batch job throws away its half results and starts again. A stream never ends, so "start again" would mean years. There are four building blocks. Often, you use several of them.
+
+1. **Very small batches.** Cut the stream into pieces of about one second, and treat each as a little batch job. Spark became known for this. Smaller pieces cost more management. Larger pieces mean a longer wait for the result.
+2. **Checkpoints.** From time to time, save the state and the bookmark together. After a crash, go back to the last one. Flink works like this.
+3. **All or nothing.** The output, the state and the bookmark are saved in one transaction. Inside one product, this can be fast. Kafka offers it today for the way "from Kafka to Kafka".
+4. **Idempotent writes.** "Set the price to 10" may run twice without harm. "Add 1" may not. But you can repair this: write the line number of the message next to the result. If the number is already there, skip it.
+
+Numbers 1 and 2 only help *inside* the system. If the program has already sent a mail, no checkpoint can call it back. For the outside world, you need number 3 or 4.
+
+Number 4 is cheap, but it has conditions. The messages must come again in the same order. The calculation must give the same result. And nobody else may write the same value. If a second copy takes over, stop the first one for sure, with a fencing number (Lesson 0030).
+
+**Where does the memory live?** Counters and local tables must survive a crash too:
+
+- In a far database: safe, but slow for each message.
+- Locally, with a copy sent away regularly. This is the usual way. The copy can be a file, or a compacted log.
+- Nowhere. If the window is only five minutes, read these five minutes again.
 
 ---
 
@@ -791,7 +1098,7 @@ You can change most settings of a consumer with `nats consumer edit`. Try first 
    SELECT slot_name, active, restart_lsn FROM pg_replication_slots;
    ```
    One slot has the value `f` (false) in `active`.
-3. **Cause**: a test with a CDC tool ended weeks ago. The tool is gone, but its slot is still there. Postgres keeps the WAL for a reader who will never come back.
+3. **Cause**: a test with a CDC tool ended weeks ago. The tool is gone, but its slot is still there. You know this trap from Lesson 0029 (Section 9, Story 2). There the lost reader was a follower, here it is a CDC tool.
 4. **Fix**: ask who owns the slot. When you are sure that nobody needs it, remove it with `pg_drop_replication_slot`. ⚠️ If the tool is still in use, it must then read all data from the beginning.
 5. **Prevention**: an alert for slots that are not active, and the setting `max_slot_wal_keep_size` as an upper limit.
 
@@ -898,6 +1205,12 @@ You did by hand what a good consumer does in code: first save, then term.
 | CDC | The database's diary as messages |
 | Outbox | Save the data and the wish to send in one transaction |
 | Event time | When it happened, not when you saw it |
+| Batch join | Copy the small table to every worker; else sort both |
+| Popular key | Spread it, or count in two steps |
+| Batch output | Build new files, then switch in one moment |
+| Command and event | A wish that can be refused; a fact that cannot |
+| New reader of CDC | A snapshot plus its position, then the changes |
+| Stream crash | Checkpoint inside, idempotent writes outside |
 
 ---
 
@@ -909,6 +1222,7 @@ You did by hand what a good consumer does in code: first save, then term.
 2. What are map, shuffle and reduce in the example with the votes?
 3. Why can a new service read old orders from a log, but not from a queue?
 4. What is the difference between event time and processing time?
+5. (Section 3.12) You join a billion clicks with a table of 200 countries. Which way of joining is best, and why?
 
 ### B. Command Practice (predict before running)
 
@@ -998,11 +1312,12 @@ A consumer needs up to 60 seconds for a message. `Ack Wait` is 30 seconds. What 
 2. Map: a sticker with the name for each vote. Shuffle: equal names go to one table. Reduce: counting at each table.
 3. A log keeps messages after reading. Every reader has its own bookmark, and can begin at line 1. In a queue, finished messages are deleted.
 4. Event time is when it happened. Processing time is when your system worked on it. They differ when something was offline, slow, or read again.
+5. The broadcast hash join. The table with the countries fits into the memory of every worker. So the billion clicks do not have to be moved or sorted.
 
 ### Section B
 1. All five, plus any older orders that are still in the stream. The stream stored them.
 2. None. `new` begins with messages that arrive after the consumer was created.
-3. `uniq` only compares neighbours. `book` appears in several groups, with a small number each time.
+3. `uniq` only compares neighbours. `book` appears twice: once with 1, and once with 3. Nobody adds the two numbers.
 
 ### Section C
 1. About 1,530. That is the stream sequence.

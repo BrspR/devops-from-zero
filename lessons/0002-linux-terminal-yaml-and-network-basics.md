@@ -209,6 +209,14 @@ A **service** is a process that the system starts and watches for you. On most L
 
 You talk to systemd with the command `systemctl`.
 
+Good services also follow two safety rules:
+
+* **They run as their own user, not as root.** If an attacker breaks into the program, they get only the small rights of that
+  user. There is one catch: a program that waits for visitors listens at a **port**, a numbered door (Section 3.7). The doors
+  below 1024 normally need root. So programs often use a higher number, such as 8080. A special program in front of them, a
+  *load balancer* (Lesson 0009), listens at the well-known door and passes the visitors on.
+* **They use the whole machine.** Some programs use only one processor core. Then the watcher starts one process for each core.
+
 Keep this idea: *something watches, and repairs what falls over*. Kubernetes is the same idea for a whole group of servers.
 
 ### 3.5 Logs: the diary
@@ -324,7 +332,7 @@ A short memory aid: **4xx: look at the question. 5xx: look at the server.**
 
 **TLS.** Without a lock, anyone on the road can read the conversation. TLS gives two things. It makes the talk secret. It also
 proves who you are talking to. The proof is a **certificate**: a document that says "this really is shop.example.com". A
-trusted organisation signs it. It has an end date. When someone forgets to renew it, users cannot reach the site.
+trusted organisation signs it. It has an end date. When someone forgets to renew it, users cannot reach the site. Lesson 0037 shows how this works inside.
 
 👉 **Now try 6.6.** Test each of these layers yourself.
 
@@ -407,6 +415,11 @@ lot.
 **Private address ranges and slashes.** You will see addresses such as `10.0.0.0/8`. The number after the slash says how many
 bits at the front are fixed. `/8` fixes the first number, so it is a very big range. `/24` fixes three numbers, which leaves
 256 addresses. `/32` is exactly one address. This notation is **CIDR**. Lesson 0009 uses it.
+
+**Why do private addresses exist at all?** An address with four numbers (**IPv4**) has room for about 4 billion machines. The
+world has many more devices. So homes and companies use the same private ranges again and again inside, and share a few public
+addresses towards the internet. The newer **IPv6**, such as `2001:db8::7334`, has more addresses than we can ever use. It
+spreads slowly, because every device on the way must understand it.
 
 ---
 

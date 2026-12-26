@@ -339,11 +339,41 @@ inside its box, so it is very small, and it can start in less than a thousandth 
 * **WASI** (WebAssembly System Interface) gives such a program careful access to files and network.
 * A special shim, built with a project named `runwasi`, takes the place of `runc`. Examples are Spin and WasmEdge.
 * A **`RuntimeClass`** object gives this runtime a name in the cluster. A Pod chooses it with `runtimeClassName`.
-* The `.wasm` file is packed as an OCI artifact and stored in a normal registry.
+* The `.wasm` file is packed as an OCI artifact and stored in a normal registry. So the pipeline and the login for the registry stay the same.
+
+**A short history of smaller boxes.** A virtual machine brings a whole operating system, and needs a minute or so to start. A container shares the kernel, and needs seconds or less. A Wasm module brings only the program. Each step is smaller and quicker, and none has replaced
+the one before.
+
+**Why is it interesting?**
+
+* *Scale to zero.* If a program starts in a millisecond, you do not need a copy that waits for visitors.
+* *One build for all processors.* A container image is built for `amd64` or `arm64` (Lesson 0003). A Wasm file is not.
+* *Closed by default.* A normal process may use what its user may use. A Wasm program may open no file and no connection, unless somebody hands it this right at the start. This is called **capability-based security**.
+
+**What is the price?** It is young. Not every language and library works. Threads and network access are still limited in many runtimes. A program must be built for Wasm; you cannot put any Linux program in.
 
 `RuntimeClass` is also used for stronger walls. **Kata Containers** gives each Pod a tiny virtual machine. **gVisor** puts a second, protective kernel in between.
 
 Such runtimes need some memory for themselves. With **`overhead.podFixed`** you tell the scheduler how much, so that it can count correctly.
+
+### 🔎 Going deeper (optional, skip on first read): one box for very different programs
+
+Why does Kubernetes not start containers directly? Think of a parcel service. It does not care if you send books or shoes. Everything goes into a standard box with a label. Then the same trucks and scanners
+work for all.
+
+The Pod is this box. Inside can be:
+
+* one or more normal containers,
+* a Wasm program,
+* a **serverless function**. A tool such as Knative starts it when a request arrives, and removes the last copy when nobody calls (**scale to zero**),
+* a whole virtual machine. A project named **KubeVirt** does this, for old programs that cannot live in a container.
+
+The scheduler and the controllers see only Pods. They need no special knowledge about the content.
+
+**The box also adds things that a bare container does not have:** rules for the node, health probes, a restart policy, safety settings, a polite end, shared volumes, and a shared address. It costs very little memory or processor time.
+
+**Which runtime for which node?** Nodes in one cluster can be different. Some may have only `containerd` with `runc`, others also a Wasm runtime. A `RuntimeClass` can carry a node rule in
+`scheduling.nodeSelector`, so that its Pods land only where the runtime is installed. If a Pod asks for a handler that its node does not know, it stays in `ContainerCreating`, and an event tells you why.
 
 ### 🔎 Going deeper (optional, skip on first read): numbers and shutdown of a node
 
@@ -628,6 +658,7 @@ kubectl create secret docker-registry gitlab-regcred --docker-server=git.paloma.
 * Do not use your personal password. Create a token that can only *read* the registry. In GitLab, this is a **deploy token** with the permission `read_registry`. If it is stolen, the damage
   is small, and you can cancel it without locking yourself out.
 * Then the Pod must mention it: `imagePullSecrets` with `- name: gitlab-regcred`. Section 7.0 shows the place.
+* Do you not want to write this line into every Pod? Put `imagePullSecrets` into the ServiceAccount (Lesson 0011). Then each new Pod that uses this account gets the login by itself.
 
 ### 6.6 Read along: `crictl` on a node
 

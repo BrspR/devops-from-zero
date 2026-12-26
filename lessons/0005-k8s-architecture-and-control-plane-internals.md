@@ -22,7 +22,7 @@ works there.
 * **First sitting:** Sections 1, 2, 3.1 and 3.2, then 6.1.
 * **Second sitting:** 3.3 and 3.4, then the experiment in 6.2.
 * **Third sitting:** 3.5 to 3.7, then 6.3 to 6.5, and the stories in Section 9.
-* **Later:** 3.8, Section 7, and the 🔎 blocks.
+* **Later:** 3.8, 3.9, Section 7, and the 🔎 blocks.
 
 After the first two sittings you know enough to work with a cluster. Many people who use Kubernetes every day have never read the deep parts.
 
@@ -47,6 +47,8 @@ After the first two sittings you know enough to work with a cluster. Many people
 | **HA** | High Availability: the system survives the loss of one part |
 | **CRD** | Custom Resource Definition: a way to teach Kubernetes a new kind of object |
 | **Finalizer** | A note on an object that says "do not delete me until this work is done" |
+| **Namespace** | A room in the cluster, with its own names, rights and budget |
+| **Cloud native** (optional) | Built for a world where machines come and go |
 
 ---
 
@@ -233,6 +235,8 @@ There are dozens of controllers: one for Deployments, one for ReplicaSets, one f
 This also answers a question that many beginners have: "Why does the Pod come back when I delete it?" The controller does not know that *you* did it. It
 only sees "3 wanted, 2 there".
 
+That is also why the loop is so strong. You change the number in the file. A node dies. A dead node comes back with its old Pods. These are three different events, but the loop needs no special plan for each. It counts, compares, and corrects.
+
 ### 3.4 The scheduler: finding a place in two steps
 
 For each new Pod the scheduler asks two questions.
@@ -342,6 +346,59 @@ Both together are called an **operator**. The idea: take the knowledge of an exp
 
 A CRD without its controller is only a form that nobody processes. You can fill it in, it is stored, and nothing happens. Remember this when a new object
 "does nothing".
+
+The API server learns the new word while it is running. Nobody restarts it. From this moment it checks the fields of such objects against the form in the CRD, and refuses wrong ones.
+
+The full name of a CRD is its plural word, then a domain: `backups.example.com`. So two companies can both invent a "backup", and the two do not collide. A form can also grow. Then the CRD lists several versions. `served` means "you may still use this version", and `storage` marks the one version in which the objects are saved.
+
+**Three kinds of extension.** Not every new word brings the same amount of help:
+
+1. **Only a form.** The object stores a setting, for example "10% of the visitors get the new version". Another program reads it. The gain over a ConfigMap: the API server checks the fields.
+2. **A translator.** You write one short object, such as "a load test with 100 requests per second". The controller makes the Pods and Services for it. After that, it no longer looks after them.
+3. **An operator.** It makes the parts *and* stays with them. It makes backups, repairs and updates.
+
+New words behave like old ones. They live in namespaces, `kubectl` can show them, and rights are given in the same way (Lesson 0011).
+
+**Be careful with extensions.**
+
+* Installing one needs the highest rights in the cluster. Some extensions see every object that anybody creates, also passwords. So check who made it, and what rights it asks for.
+* Every extension makes your cluster a little special. If you have several clusters, install the same ones everywhere, from files in Git.
+* First ask whether the normal kinds are enough. Often a Deployment and a DaemonSet do the job.
+* Do not store the data of your program (orders, customers) as Kubernetes objects. etcd is small, and made for settings.
+
+Do you want to write one yourself one day? Start with a ready toolbox such as **Kubebuilder**. The form in the CRD can check types, ranges and simple rules, and fill in default values. For harder checks, the API server can ask your own program over HTTPS. This is called an **admission webhook**. The program needs a certificate that the API server trusts. It may run inside the cluster or outside.
+
+### 3.9 Namespaces: rooms in one building
+
+A **Namespace** is a room in the cluster. It gives you four things:
+
+1. **Names are free again.** A Service `web` may exist in the room `test` and in the room `shop`. In one room, a name may be used once for each kind of object.
+2. **Keys for rooms.** A team may change everything in `test`, and only look in `shop` (Lesson 0011).
+3. **A budget for each room.** One team cannot use up the whole cluster (Lesson 0012).
+4. **Easy cleaning.** If you delete a Namespace, everything in it is deleted too: Pods, Services, Secrets, and also the requests for disks. There is no question, and no way back.
+
+Do not mix this up with the *namespaces of Linux*. Those build the walls of one container (Lesson 0003). A Kubernetes Namespace only sorts objects. It is written with a capital letter to show the difference.
+
+**Some objects have no room.** Nodes, StorageClasses, PersistentVolumes, ClusterRoles, and Namespaces themselves belong to the whole building. You see it in the column `NAMESPACED` of
+`kubectl api-resources`.
+
+**Every cluster is born with four rooms:**
+
+| Namespace | What is inside |
+| :--- | :--- |
+| `default` | Everything for which you name no Namespace. Better give each app its own room |
+| `kube-system` | The staff of the cluster. Do not put your own apps there |
+| `kube-public` | A few facts that everybody may read, even without a login |
+| `kube-node-lease` | The signs of life of the nodes |
+
+The last one is a clever saving. Each kubelet must say "I am still here" every few seconds. The full report of a node is long. So the kubelet renews a tiny object, a **Lease**, and sends the long
+report less often. This keeps etcd quiet.
+
+**How thick are the walls?** Thin. All rooms share the nodes, the Linux kernel, and the head office. And without a NetworkPolicy (Lesson 0010), a Pod may call Pods in every other room. People speak of **tenants**, the
+parties who share a cluster:
+
+* **Soft multi-tenancy**: teams who trust each other share one cluster, each in its own Namespace. This is cheap and quick.
+* **Hard multi-tenancy**: customers who do not know each other, or strange code. Give each one a cluster of its own. If a program breaks out of its container, a Namespace does not stop it.
 
 ---
 
@@ -456,6 +513,8 @@ Kubernetes stores its objects in etcd under keys that begin with `/registry/`.
 | Nodes (they belong to the whole cluster) | `/api/v1/nodes` |
 | StorageClasses (whole cluster, named group) | `/apis/storage.k8s.io/v1/storageclasses` |
 
+**Which language do they speak?** You write YAML. `kubectl` turns it into JSON and sends it over HTTPS. The programs of the control plane mostly use **Protobuf** with each other, a short format for machines (Lesson 0028). The built-in objects lie in etcd in this format too.
+
 The core group is older than the idea of groups. Its name is empty. So you write only `apiVersion: v1`, and the address begins with `/api/` and not with
 `/apis/`. Pods, Services, ConfigMaps, Secrets, Nodes and Namespaces live there.
 
@@ -498,6 +557,51 @@ number of copies, Lesson 0012) sets `replicas`. Who wins?
   several tools this can go wrong, because the note knows only one of them.
 * **Server-side apply** (`kubectl apply --server-side`, stable since v1.22) moves this work to the API server. It remembers for each *field* who set it. If two tools
   want the same field, you get a clear conflict message, and nothing is lost silently.
+
+### 🔎 Going deeper (optional, skip on first read): where Kubernetes comes from
+
+**The history.** Google ran nearly all its services in containers long before Docker became popular. A system named **Borg** decided which machine ran what. Later came a second one, named
+**Omega**. In 2014, engineers from Google made Kubernetes public as a new, open project. In 2015 it was given to a new neutral foundation, the **CNCF** (Cloud Native Computing Foundation). So
+Kubernetes is not a copy of Borg. It was written new, by people who had already made the mistakes once.
+
+**The race.** Around 2016, several tools wanted to be *the* orchestrator. Docker Swarm and Mesos were the best known. Kubernetes won. It was open, many large companies supported it, and other
+people could extend it.
+
+**Why did Google give it away?** Many customers were tied to the largest cloud company. A layer that looks the same on every cloud makes it easier to move. This gives you two things:
+
+* **The machines are hidden.** Your YAML says "three copies, half a gigabyte each". It does not say which server, or whose server.
+* **You can take your app with you.** The same Deployment runs on a laptop, in your own server room, and in a cloud. But not everything moves so easily. Disks, load balancers, and the login system of each cloud
+  are different.
+
+**The "operating system of the cloud".** You will hear this phrase. Linux hides the processors and memory chips of one computer, and gives each program a turn. Kubernetes does the same one level higher. It
+hides many computers, and gives each Pod a place.
+
+**Three words that people mix up:**
+
+| Word | Plain meaning |
+| :--- | :--- |
+| **Microservices** | One app is cut into small programs. Each has its own team, its own versions and its own number of copies. The opposite is a **monolith**, one large program |
+| **Cloud native** | An app that is *built* for changing machines. It can grow by adding copies, it survives the loss of a copy, and it can be updated in small steps |
+| **In the cloud** | The app runs on rented computers. An old program on a rented server is in the cloud, but it is not cloud native. And a cloud native app can run in your own cellar |
+
+**Names.** Kubernetes objects are written with a capital letter: a Service, a Deployment. In normal writing, a "service" can be anything. Old texts say *master node*. Today the word is **control plane node**.
+And be careful with old books and blog posts. There are about three new versions of Kubernetes each year, and each one is supported for about 14 months. An example that is three years old may no longer work.
+
+### 🔎 Going deeper (optional, skip on first read): more about the office and the floor
+
+**No customers in the office.** On a laptop, one node does everything. In production, normal apps should not run on the control plane nodes. A hungry app could take the memory that etcd needs. `kubeadm`
+protects these nodes with a taint (Lesson 0012), so normal Pods stay away.
+
+**Three offices, three places.** Three control plane nodes in one rack all lose power together. Put them in different racks, buildings or zones. A **zone** is a part of a cloud with its own power and
+network. The places must be near each other, because the members of etcd must agree on every change.
+
+**A fifth member of staff.** In a cloud there is also the **cloud controller manager**. It speaks with the cloud company. When you create a Service of the type `LoadBalancer`, it orders a real load balancer. It also notices
+when a machine has been deleted. In your own building, or in `kind`, it is missing. Then something else must do this work.
+
+**One more point for the score.** When the scheduler gives points, a node that already has the image gets a few more. The Pod can start sooner there.
+
+**What kind of computer can be a node?** A real server, a virtual machine, or a rented one, with the processor type `amd64` or `arm64`. The control plane needs Linux. A worker may also run Windows Server, for
+Windows containers. A container always needs the matching system, so such Pods get the rule `nodeSelector: kubernetes.io/os: windows`.
 
 ---
 
@@ -759,7 +863,7 @@ kubectl get pods -n shop
 
 | Command | What it does | When you use it |
 | :--- | :--- | :--- |
-| `kubectl get deploy shop-api -n shop -o yaml` | Prints the whole object, with `spec` and `status` | To see what the cluster really has |
+| `kubectl get deploy shop-api -n shop -o yaml` | Prints the whole object, with `spec` and `status`. It is much longer than your file, because Kubernetes has filled in a default value for many fields that you left out | To see what the cluster really has |
 | `kubectl get deploy shop-api -n shop -o yaml --show-managed-fields` | Also shows who owns which field (hidden by default) | Who changed my setting? |
 | `kubectl get --raw '/livez?verbose'` | Asks the API server about its health | Is the head office well? |
 | `kubectl get --raw '/readyz?verbose'` | Asks if it is ready to work | Is etcd connected? |
@@ -1198,7 +1302,14 @@ The three stories below are from company clusters, so they are **read along**. T
 
 ### ⚠️ Exam Alert
 
-CKA, CKAD and CKS are the three well-known Kubernetes exams. They like these points:
+CKA, CKAD and CKS are the three well-known Kubernetes exams. In all three you solve tasks in a real terminal:
+
+* **CKA** (administrator): build, run and repair a cluster.
+* **CKAD** (application developer): run apps on a cluster.
+* **CKS** (security specialist): protect a cluster. You need the CKA first.
+* A fourth one, **KCNA**, is for beginners. It has questions with several answers to choose from, and no terminal.
+
+For more practice you can use `kind`, Minikube or K3s on your own machine, or a website with ready-made clusters such as Killercoda. The exams like these points:
 
 * **Static Pods ignore `kube-scheduler`**: Any manifest placed in `/etc/kubernetes/manifests/` (or the path in `staticPodPath` in `/var/lib/kubelet/config.yaml`) is started directly by `kubelet` on that exact node. You cannot delete a Static Pod with `kubectl delete pod`—`kubelet` immediately recreates it until you remove the YAML file from the node's disk!
 * **`etcd` Compaction vs. Defrag** (🔎 block "how etcd reads, and why its file grows"): `etcdctl compact` cleans internal history, **not** disk size. You must run `etcdctl defrag` to free OS disk blocks.

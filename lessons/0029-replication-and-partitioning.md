@@ -24,11 +24,13 @@
 
 | Sitting | Read | Then do |
 | :--- | :--- | :--- |
-| First | Sections 1, 2, and 3.1 to 3.4 | 6.1 to 6.7: a copy, a disaster, and split brain |
-| Second | 3.5 to 3.9 | 6.8 and 6.9: splitting data |
-| Third | 3.10, and Sections 4, 5 and 7 to 9 | The exercises |
+| First | Sections 1 and 2, then 3.1 and 3.2 | 6.1 to 6.3: build a copy |
+| Second | 3.3 and 3.4 | 6.4 to 6.7: lag, a disaster, and split brain |
+| Third | 3.5 to 3.9 | 6.8 and 6.9: splitting data |
+| Fourth | 3.10, and Sections 4, 5 and 7 to 9 | The exercises, then 6.10 |
+| Later, for the full picture | 3.11 to 3.14: conflicts, versions, and more about splitting | Read one part at a time. The labs and exercises do not need them |
 
-Do not run the clean-up in 6.10 between the first and the second sitting. If you restarted your laptop, continue with `docker start pg-replica`.
+Do not run the clean-up in 6.10 before the exercise in Section 10 tells you to. If you restarted your laptop between the first and the second sitting, start both databases: first `docker start pg-primary`, then `docker start pg-replica`. After 6.7, you only need `pg-replica`.
 
 **New words in this lesson**
 
@@ -49,6 +51,10 @@ Do not run the clean-up in 6.10 between the first and the second sitting. If you
 | Partition (shard) | One piece of the data, when the data is split |
 | Hot spot | One partition gets much more work than the others |
 | Rebalancing | Moving pieces so that the machines have equal work again |
+| Conflict | Two people changed the same thing, and neither knew about the other |
+| Convergence | In the end, all copies have the same value |
+| Tombstone | A mark that says "this was deleted" |
+| Secondary index | A list for searching by something other than the main key |
 
 ---
 
@@ -105,6 +111,18 @@ That last sentence is important. Read it once more:
 
 ⚠️ **A replica is not a backup.** If somebody runs `DELETE FROM payments` on the leader, the followers delete everything too, a moment later. They are very obedient. A backup is a picture from the past. You need both (Lesson 0015).
 
+### Ways to use more than one processor
+
+| Design | What is shared | Good and bad |
+| :--- | :--- | :--- |
+| **Shared memory**: one big machine | Everything | Simple. But twice the machine costs more than twice the money, and does not do twice the work. It stands in one place |
+| **Shared disk**: several machines, one common disk system | The disks | Used for some warehouses. The machines get in each other's way, because they must lock the data |
+| **Shared nothing**: many normal machines | Only the network | You can use cheap machines, also in several places. But your program must live with the problems of this lesson. No database can hide them completely |
+
+Even inside one big machine, memory is not equally close to every processor. So a very large machine must also split its work with care.
+
+More machines are not always faster. A simple program on one computer sometimes beats a badly used cluster with a hundred processors.
+
 ### When should you not use it?
 
 - A small internal tool can live with one database and a good backup.
@@ -136,6 +154,8 @@ Why only one boss? Because then there is only one order of events. If two people
 
 In Postgres, the stream of changes is the **WAL**, the diary from Lesson 0028. The follower reads the leader's diary over the network and does the same work. This is called **streaming replication**.
 
+This design is not only for databases. Message systems such as Kafka use it for each piece of a stream, and some disk systems copy blocks from one machine to another in the same way.
+
 ### 3.2 To wait, or not to wait?
 
 A customer pays. The leader writes the payment. When does it say "OK" to the customer?
@@ -159,6 +179,14 @@ Look at the last row. With one synchronous follower, you now need *two* healthy 
 
 Many systems run asynchronously, because it is fast and simple. That is a legitimate choice, if everyone knows that the last moments can be lost.
 
+With many followers, or followers on another continent, there is almost no other way. If the leader had to wait for *all* of twenty followers, one broken follower would stop all writes. And the more machines you have, the more often one of them is broken.
+
+**When a follower comes back.** A follower that was switched off for an hour is no drama. (A follower that also answers questions is often called a **hot standby**.) It knows its last position in the diary. It asks the leader: "Please give me everything after this." This is called **catching up**.
+
+A new follower starts in the same way, but it needs a full copy first. You cannot copy the files of a running database one by one, because they change while you copy. So you need a **snapshot**, a picture of one exact moment, together with its position in the diary. The leader goes on working all the time. You will do this in 6.2.
+
+👉 **Now try 6.1 to 6.3.** Build a copy with your own hands.
+
 ### 3.3 Lag: the follower is late
 
 With asynchronous copies there is always a small delay, called **replication lag**. Normally it is a few milliseconds. It can grow to minutes, when the follower is weak, the network is slow, or somebody changes ten million rows at once.
@@ -173,6 +201,10 @@ The guarantee that you want is called **read your own writes**. Common solutions
 
 - After a user changed something, read *their* data from the leader for a minute.
 - Decide by page. In a shop, "My payments" always reads from the leader, because the customer has perhaps paid a second ago. The product catalogue can read from a follower.
+- Do not read from followers that are more than a minute late.
+- The app remembers the position of its last write (in Postgres, the LSN). It then only accepts a follower that has reached this position, or it waits a moment.
+
+It gets harder when one person uses a phone *and* a laptop. The laptop does not know what the phone wrote. Then the position must be stored in a central place. The two devices may even reach two different data centres.
 
 **Strange thing 2: "It was there a second ago!"**
 
@@ -188,6 +220,10 @@ The guarantee is called **consistent prefix reads**: whoever sees the answer als
 
 **Eventual consistency** is the weak promise behind all of this: "Stop writing, wait a while, and all copies will be equal." It does not say how long "a while" is.
 
+So ask one question about each page of your app: *what happens if the follower is ten minutes late?* If the answer is "nothing bad", all is well. If not, build in one of the solutions above. The worst choice is to pretend that the copy is always fresh.
+
+These solutions make the app more complicated. It is nicer when the database gives a stronger promise by itself. That is what **transactions** are for (Lesson 0030).
+
 ### 3.4 Failover: the leader dies
 
 ```text
@@ -197,22 +233,30 @@ The guarantee is called **consistent prefix reads**: whoever sees the answer als
 4. Clean up  "The old leader comes back. It must become a follower."
 ```
 
-Each step has its own trap.
+Making a follower the new leader (step 2) is called **promoting** it. Each step has its own trap.
 
 | Step | What can go wrong |
 | :--- | :--- |
 | Notice | Too impatient: the leader was only slow, and you caused a failover for nothing. Too patient: the shop is closed for longer |
 | Choose | An asynchronous follower does not have the last writes. They are lost |
-| Redirect | Some apps still talk to the old leader |
+| Redirect | Some apps still talk to the old leader. The other followers must also learn whom to follow now |
 | Clean up | The old leader wakes up and **still believes that it is the boss** |
 
 The last trap is the worst one. It is called **split brain**. Two nodes accept writes. The same order number is given to two different customers. Afterwards nobody can say which data is right.
 
+**The lost writes have consequences outside the database too.** Imagine that the old leader gave out the numbers 101 to 110, and another system stored something under these numbers. The new leader is a little behind and does not know this. It gives out 101 to 110 again, to other customers. Now the other system shows one person the data of another. A real company had such an accident, and private data was shown to the wrong users.
+
+What happens to the writes that only the old leader has? Usually they are thrown away, because the new leader may have accepted different ones in the meantime.
+
 The protection is called **fencing**: make sure that the old leader *cannot* write any more, before the new one starts. For example, switch it off, or cut its network connection.
+
+Even fencing has a trap: with bad luck, both nodes switch each other off.
+
+A failover during heavy load can also make things worse. The leader was only slow. Now its work falls on a cold, new leader. For all these reasons, some teams let the software *suggest* a failover, and a person decides. There is no perfect answer.
 
 A **switchover** is the friendly version. Everything is healthy, and you want to update a machine. The leader stops accepting writes, waits until the follower has everything, and hands over. Nothing is lost.
 
-👉 **You can go to the lab now: 6.1 to 6.7.** Come back here afterwards.
+👉 **Now try 6.4 to 6.7.** Come back here afterwards.
 
 ### 3.5 Votes: why three is better than two
 
@@ -238,12 +282,12 @@ There are two other designs. You should recognise them.
 
 **Several leaders (multi-leader).** For example, one leader in Europe and one in America. Everybody writes to the near one. The leaders exchange their changes later.
 
-- *Good*: fast for everybody. If one region is cut off, the other goes on.
+- *Good*: fast for everybody. If one region is cut off, the other goes on. (When two data centres both serve customers, people say **active/active**. When the second one only waits for a disaster, they say **active/standby**. That is easier, but the waiting one costs money and must be tested.)
 - *Bad*: **conflicts**. Two people change the same title at the same moment, one on each side. Who wins? A simple rule is "the last one wins". But clocks are never exactly equal, and the other person's work disappears silently.
 
 You may know this design from shared notes. Two people edit the same shopping list on two phones in a lift, without a network. Each phone accepts the change at once. Later the phones must agree on one list.
 
-**No leader (leaderless).** The client sends every write to several nodes, and reads from several nodes. Cassandra and ScyllaDB work like this.
+**No leader (leaderless).** The client sends every write to several nodes, and reads from several nodes. Cassandra and ScyllaDB work like this. (The idea became famous through **Dynamo**, a system inside Amazon. The product DynamoDB that you can rent works differently.) In some systems, one of the nodes does the sending for the client. But this helper is not a leader: it does not decide about the order.
 
 ```text
 n = 3 copies.  Write to w = 2.  Read from r = 2.
@@ -263,17 +307,25 @@ The old node 3 is repaired in two ways. When a reader notices the old value, it 
 > #### 🔎 Going deeper (optional, skip on first read)
 >
 > - **Quorums are not magic.** The rule w + r > n does not protect you from everything. Two writes at the same time can end in a different order on different nodes. A write that reached only one node "failed", but it is not taken back there. A read may see it.
+>
+>   A read at the same moment as a write may get the old or the new value. And if a broken node is filled again from an old copy, the new value lives on fewer nodes than you think.
 > - **Sloppy quorum and hinted handoff.** If the right nodes cannot be reached, some systems let other nodes accept the write for a while. They deliver it later. This is good for availability, but w + r > n does not promise fresh data any more.
-> - **What travels from leader to follower?** There are several ways. *Statements*: send the SQL. This is risky, because `now()` or `random()` give different results on each side. *Physical WAL*: send the byte changes. It is exact, but leader and follower need the same major version. *Logical*: send "row 7 now has these values". This works between different versions, so it is useful for upgrades and for sending changes to other systems (Lesson 0031).
-> - **Starting a new follower without stopping the leader.** Take a snapshot, and remember the diary position at which it was taken. Copy it to the new machine. Then ask the leader for everything after that position. You will do exactly this in the lab.
+>   Think of a neighbour who takes your parcel when you are out. The parcel is safe. But somebody who looks in your home will not find it yet.
+> - **What travels from leader to follower?** There are several ways. *Statements*: send the SQL. This is risky, because `now()` or `random()` give different results on each side. *Physical WAL*: send the byte changes. It is exact, but leader and follower need the same major version.
+>
+>   *Logical*: send "row 7 now has these values". This works between different versions, so it is useful for sending changes to other systems (Lesson 0031). It also allows an upgrade almost without a pause: first give the followers the new version, then make one of them the leader. Give each table a primary key. Without one, the message cannot say in a short way *which* row was changed.
+>   *Triggers* are a fourth way: small programs inside the database copy each change. You can choose which rows to copy, and even use another kind of database. But it is slower, and your own code can have mistakes.
 
 ### 3.7 Splitting data: how do we choose the pieces?
+
+Could we throw each row onto any machine by chance? The work would be spread well. But when you want to read a row, nobody knows where it is. So we need a rule.
 
 Every row has a **partition key**, for example the customer number. The key decides which partition the row goes to. There are two main ways.
 
 **By range**: 1–1000 here, 1001–2000 there. Like the volumes of an encyclopedia.
 
 - *Good*: neighbours stay together. "All orders of March" is one place.
+- *Take care*: the borders must follow the data. Many words begin with S and few with X, so S gets its own volume, and X, Y and Z share one.
 - *Bad*: if the key is the time, **all new rows go to the last partition**. One machine sweats, the others sleep.
 
 **By hash**: a hash function turns the key into a number that looks random. The same key always gives the same number. That number chooses the partition.
@@ -288,7 +340,7 @@ key: customer 4243 ──► hash ──► 90215   ──► partition 0      (
 
 **In words**: two customers with neighbouring numbers land in different partitions. That is the purpose of the hash.
 
-**Hot spots.** Even a good hash does not help if *one key* is extremely popular. All orders of one giant shop have the same shop number, so they all go to the same partition. The database cannot repair this alone. A common trick: add a small number to the hot key, such as `shop9-0` to `shop9-9`. Now there are ten keys. The price: a reader must ask all ten and add up the answers.
+**Hot spots.** Even a good hash does not help if *one key* is extremely popular. All orders of one giant shop have the same shop number, so they all go to the same partition. The database cannot repair this alone. A common trick: add a small number to the hot key, such as `shop9-0` to `shop9-9`. Now there are ten keys. The price: a reader must ask all ten and add up the answers. So do this only for the few hot keys, and write down which ones they are.
 
 ### 3.8 Adding a machine: rebalancing
 
@@ -338,6 +390,150 @@ And what if you search by something else, for example by e-mail, while the data 
 | Splitting (sharding) | **Not included.** Each cluster has one leader |
 
 Your app does not need to know which Pod is the leader. It connects to `NAME-rw`. During a failover the connection breaks for a moment. **So your app must be able to connect again.** Test that.
+
+> 🔎 **From here to 3.14, everything goes deeper.** On the first read, skip it and continue with Section 4. The labs and exercises do not need it.
+
+### 3.11 More about several leaders
+
+Section 3.6 showed the idea. Here are the details that people meet when they really use it.
+
+**Where does it make sense?** Rarely inside one data centre. The trouble is bigger than the gain. It fits in three places:
+
+- **Several data centres.** Each one has its own leader, with normal followers around it. Writing is fast everywhere. If the line between the data centres breaks, both sides go on. With a single leader, every write from the other side would have to cross that line.
+- **Apps that work without a network.** Your calendar on the phone accepts a new meeting in the underground. So the phone is a small leader. The lag can be days.
+- **Writing a document together.** Each letter that you type appears at once on your screen. It reaches the others a moment later. (The other way is a lock: only one person may write. This is safe, and annoying.)
+
+Many databases got this feature late, as an addition. Automatic numbers, triggers (small programs that run inside the database after a change) and uniqueness rules can then behave in unexpected ways. So test carefully, or avoid it.
+
+**When is the conflict noticed?** With one leader, the second writer waits, or gets an error at once. With several leaders, both writers hear "saved". The conflict is only found later, when nobody is there to ask. You could make both leaders ask each other first. But then you have lost the advantage, and one leader would be simpler.
+
+**The best answer: avoid conflicts.** Give each customer a home data centre, and always write there. For this customer, it is the same as having one leader. It only becomes difficult when the customer moves, or when the home data centre is down.
+
+**If a conflict happens, all copies must end with the same value.** This is called **convergence**. There are several ways:
+
+| Way | Result |
+| :--- | :--- |
+| Give each write a number or a time. The highest one wins (**last write wins**) | Easy, but the other writes are lost without a message |
+| The leader with the higher number always wins | Also loses writes |
+| Merge the values, for example keep both titles | Nothing is lost, but the result may look strange |
+| Keep all versions, and let the program or a person decide later | Safest, and the most work |
+
+The program can decide at two moments. *When the conflict is found*: a small piece of code runs in the background. It must be quick and cannot ask anybody. *When somebody reads*: the reader gets all versions and must choose one.
+
+Be careful with your own merge rules. In one famous online shop, the rule for the shopping cart kept all added things, but forgot about removed things. So deleted products came back into the cart.
+
+Also remember that most systems look at each row alone. If one transaction changed three rows, two of the changes may win, and the third may lose.
+
+**Data types that merge themselves.** A **CRDT** (Conflict-free Replicated Data Type) is a counter, set or list that is built so that all copies always reach the same result. Example: for a "like" counter, each data centre counts only its own likes. The total is the sum. Two data centres can never overwrite each other. Text editors for several people often use a related method, called **operational transformation**. Git does something similar with its three-way merge.
+
+**Some conflicts are hard to see.** Two people book the same meeting room at the same time, on two leaders. Each booking is a new row, so nothing was overwritten. And still, the room is booked twice. Lesson 0030 has more about this kind.
+
+**Who sends to whom?** With three or more leaders there are several road maps:
+
+```text
+ circle:   A → B → C → A        star:   B ← A → C        all to all:  A ⇄ B ⇄ C ⇄ A
+```
+
+**In words**: in a circle, each leader passes the changes to the next one. In a star, one leader in the middle passes everything on. In the third form, everybody sends to everybody.
+
+In a circle or a star, one broken node stops the road for others. Each change also carries a list of the nodes that it has visited, so that it does not travel in circles for ever. "All to all" survives a broken node better. But one road may be faster than another. Then "change row 7" can arrive before "create row 7". A time on the message does not solve this, because clocks differ. Section 3.13 shows what does.
+
+### 3.12 More about databases without a leader
+
+**Why would anybody want this?** There is no failover. If one of three nodes is off for an update, the client writes to the other two and continues. A slow node does not matter either, because you only wait for the fastest w answers.
+
+**Choosing the numbers.** Often n is 3 or 5, and w and r are both a little more than half.
+
+| n | w | r | What you get |
+| ---: | ---: | ---: | :--- |
+| 3 | 2 | 2 | One node may be off |
+| 5 | 3 | 3 | Two nodes may be off |
+| 3 | 3 | 1 | Fast reading. But one broken node stops all writing |
+| 3 | 1 | 1 | Very fast and hard to stop. But you may read old values, because 1 + 1 is not more than 3 |
+
+The requests always go to all n nodes. The numbers w and r only say how many answers you wait for. If fewer nodes answer, the client gets an error. And n is not the size of the cluster. A cluster can have 50 nodes, and still keep each value on only 3 of them.
+
+**Two repairs, two gaps.** Read repair only helps values that somebody reads. A value that nobody reads stays old on one node, perhaps for years. The background comparison finds it, but not every system has this job. It also has no fixed order and no promised time.
+
+**The guarantees from 3.3 are missing here.** You usually do not get "read your own writes" or "time never goes backwards". So treat w and r as knobs that change the *chance* of an old answer. They are not a promise.
+
+**How late is the data?** With a leader, you can measure this: compare the position of the leader in its diary with the position of the follower. Put it on a dashboard and set an alarm, even if your app can live with old data. A growing lag shows a sick network or an overloaded node. Without a leader there is no common order, so this is much harder to measure.
+
+**Several data centres.** Copies are placed in each one. The client waits only for answers from the near data centre. The far copies get the data a little later.
+
+### 3.13 Which write came first?
+
+Two people write the same value on two nodes. Node 1 gets A and then B. Node 2 gets B and then A. If each node keeps what came last, they stay different for ever. So the system needs a rule.
+
+**The easy rule: last write wins** (you met it in 3.11). The highest time survives. But "last" is not a real fact here. Neither person knew about the other. We only choose a winner. The other write was confirmed with "saved", and is now gone, without any message. For a cache this is fine. For real data there is one safe way: **write each key only once**, with a new random ID each time, and never change it.
+
+**The careful rule: who knew about whom?** For two writes A and B there are three cases:
+
+- B knew about A, for example because B read A first. Then B may replace A.
+- A knew about B. Then A may replace B.
+- Neither knew about the other. Then they are **concurrent**, and we have a real conflict.
+
+So "concurrent" does not mean "at the same second". Two writes can be an hour apart and still be concurrent, if the network was cut in between.
+
+A database can find this out with **version numbers**. Example with a packing list for a camping trip:
+
+1. The phone writes [tent]. The server answers: "version 1".
+2. The laptop, which has read nothing yet, writes [lamp]. The server keeps **both**: [tent] and [lamp]. It answers: "version 2, and here are both values".
+3. The phone writes [tent, rope] and says: "I knew version 1". The server replaces [tent], but keeps [lamp], because the phone did not know about the lamp.
+
+The rule for the server: *replace everything up to the version that the writer knew, and keep everything newer.* The server does not even need to understand the list. It only compares numbers. Nothing gets lost. The price: a reader may get several values, called **siblings**, and must merge them. For a packing list, take everything from both. But what about a thing that was removed on one side? It would come back. So a removal must leave a mark, called a **tombstone**: "this was deleted".
+
+With several nodes, one number is not enough. Each node counts for itself, and all these counters travel together. This group of numbers is called a **version vector**. (You will also hear **vector clock**. It is nearly the same.) The reader receives it, and sends it back with the next write.
+
+### 3.14 More about splitting
+
+The same thing has many names: **partition**, **shard**, region, tablet, vnode. (And a "network partition" is something else: a broken line between machines.)
+
+**What do you lose when you split?** Things that were easy inside one database become hard between two pieces. A foreign key cannot point to a row on another machine. Numbers that count up by themselves no longer give one common order. A question that needs all pieces is slow. And a payment from a customer in piece 1 to a customer in piece 7 is no longer one simple transaction (Lesson 0030). Some products solve a part of this for you, but never for free.
+
+**Copies and pieces together.** Usually each partition has its own leader and its own followers. One machine can be the leader for partition 1 and a follower for partitions 2 and 3. So the writing work is spread over all machines.
+
+**Unfair pieces.** If one partition gets much more work than the others, the split is **skewed**. In the worst case, nine machines of ten are idle.
+
+**Keep the time out of the first place.** Imagine many thermometers. With the time as the key, all new values go to today's partition. With "name of the thermometer, then time", they are spread out. The price: a question about *all* thermometers needs one question for each of them.
+
+**Both advantages.** Some databases use a key with two parts. The first part is hashed, and chooses the partition. The second part keeps the rows sorted inside the partition. Example: (customer, time of order). "All orders of this customer in March" is one quick read from one partition. Cassandra works like this.
+
+**About the word "consistent hashing".** You will hear it often. It is a way to choose the borders between the pieces at random, so that no central boss is needed. It was made for caches on the internet. It has nothing to do with "consistent" data. For databases, people usually mean ordinary splitting by hash.
+
+**Searching by something else.** A bookshop splits its books by their ID, but people search for "Italian". There are two ways to build such a **secondary index**:
+
+| | Local index | Global index |
+| :--- | :--- | :--- |
+| What it is | Each partition has a list of *its own* Italian books | One big list of *all* Italian books. This list is split too, for example by language |
+| Adding a book | Quick: only one partition | Slower: the lists for language and author may live in different places |
+| Searching for "Italian" | Ask **all** partitions (scatter and gather) | Ask **one** partition |
+| Trap | The slowest partition decides | The list is often a moment late |
+
+Let the database build such an index. If your own program writes the row and then the list, a crash between the two steps leaves them different.
+
+**What a good move of data must do:** share the work fairly afterwards, keep reading and writing during the move, and move no more than necessary. While a partition travels, the old place still answers.
+
+**How many pieces?** There are three plans:
+
+- **A fixed number from the start**, much larger than the number of machines. It is simple. A stronger machine can take more pieces. But this number is also the largest number of machines that you can ever use. Too few pieces means huge pieces that move slowly. Too many means a lot of bookkeeping.
+- **Pieces that split by themselves.** When one gets too large, it becomes two. When two are nearly empty, they become one. This is important for splitting by range, because nobody knows the right borders before.
+- **A fixed number for each machine.** With a new machine, some pieces are cut in half and move there. The pieces stay about the same size.
+
+With the second plan, an empty database starts with *one* piece on *one* machine. All the others have nothing to do until the first split. So before you load a lot of data, you can create several pieces yourself. This is called **pre-splitting**. For this you must already know roughly how your keys are spread.
+
+**Should pieces move without asking?** A bad story: one machine is overloaded and answers slowly. The others believe that it is dead, and move its pieces away. The moving costs even more work, and the next machine becomes slow. This is a **cascading failure**: one problem causes the next (Lesson 0032). So a person who presses "yes" is slower, but often safer.
+
+**Who keeps the map?** The question "which address has this data now?" is one form of **service discovery** (finding a program in a network). If two routers have different maps, requests go to the wrong machine. So there are two common designs:
+
+- A special small service keeps the map, for example ZooKeeper or etcd. It *tells* the routers about each change. Kafka used ZooKeeper for this for many years. Today Kafka keeps the map itself.
+- The machines tell each other news, like neighbours in a village. This is called a **gossip protocol**. Any machine can answer or pass on the question. There is no extra service, but each machine is more complicated.
+
+The addresses of the machines themselves change rarely. For them, DNS is good enough.
+
+**One big question, many machines.** Large report databases cut one question into steps, and each machine works on its own piece at the same time. This is called **massively parallel processing**. Lesson 0031 shows the ideas behind it.
+
+**What is left open?** Pieces are independent, and that makes them fast. But what if one action must change two pieces, and only one change succeeds? This is the subject of Lesson 0030.
 
 ---
 
@@ -908,6 +1104,10 @@ A note on row 3: if nobody writes for ten minutes, it shows ten minutes, even th
 | Monotonic reads | Time does not run backwards for me |
 | Fencing | Stop the old leader before the new one starts |
 | Quorum | More than half |
+| Avoid conflicts | Send all writes for one customer to the same leader |
+| Last write wins | Easy, but it silently loses writes |
+| Concurrent | Neither writer knew about the other |
+| Local / global index | Cheap to write, ask everybody / cheap to read, a little late |
 
 ---
 

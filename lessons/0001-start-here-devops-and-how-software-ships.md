@@ -1,6 +1,6 @@
 # Lesson 0001: Start Here — What DevOps Is and How Software Ships
 
-Welcome. This is the first page of a 35-lesson book.
+Welcome. This is the first page of a 40-lesson book.
 
 You do not need any DevOps experience to start. You need a laptop, some curiosity, and patience with yourself.
 Every expert you will ever meet was once confused by the same words that may confuse you today.
@@ -25,7 +25,7 @@ opened a terminal, that is fine. Section 6 shows how. Lesson 0002 teaches it slo
 **How to split it:**
 
 * **First sitting:** Sections 1 and 2, and Section 3 up to the end of "The journey of one change". Then the lab, 6.1 to 6.6.
-* **Second sitting:** the rest of Section 3 without the 🔎 block, then 6.7 to 6.10, and Section 7.
+* **Second sitting:** the rest of Section 3 without the 🔎 blocks, then 6.7 to 6.10, and Section 7.
 * **Third sitting:** Sections 8 to 12.
 * Sections 4 and 5 are for looking things up. Read them when you want to choose a path.
 
@@ -53,6 +53,8 @@ Do not memorise this table. Read it once, then come back when a word feels blurr
 | **Pipeline** | A row of automatic steps that check a change and deliver it |
 | **Rollback** | Go back to the last version that worked |
 | **Outage** | A period when users cannot use the software |
+| **Cloud** | Computers that you rent over the internet |
+| **PaaS / IaaS** | Renting a finished platform for your code / renting plain servers and networks |
 
 ---
 
@@ -92,6 +94,26 @@ In practice it means three things:
 2. **Small, frequent changes.** A small change is easy to check and easy to undo.
 3. **Automation.** A computer does the boring, repeated steps. It does them the same way every time.
 
+### Where did the wall come from?
+
+The wall had a good reason once. Operations work was physical work. People bought computers, carried them into a cold room
+and connected cables. That is a different job from writing code, so it was a different team.
+
+Then **cloud** companies appeared. The **cloud** means renting computers over the internet, by the hour. Now a new server is
+one request from a program. Much of the old hardware work became software work, and the line between the two jobs became
+thin. Today most developers need some operations skill, and most administrators need to read and write some code. Nobody
+needs to know everything.
+
+Delivering software also means more than copying files. The software must keep working when a disk breaks, when ten times
+more customers arrive, and when somebody attacks it. All of this is part of the shared job.
+
+People often describe DevOps with four words. The first letters spell **CAMS**:
+
+* **Culture:** people help each other instead of blaming each other.
+* **Automation:** the computer does the repeated steps.
+* **Measurement:** you use numbers to see what works.
+* **Sharing:** knowledge, tools and responsibility belong to everyone.
+
 ### What DevOps is not
 
 * DevOps is **not one tool**. Docker, Kubernetes and Terraform are tools that help. You can own all of them and still
@@ -128,7 +150,8 @@ Picture a company that ships a new version every three months.
 * The site stops working. Which of the 400 changes did it? Nobody can tell.
 * The team stays all night. Everyone is now more afraid of the next release.
 
-So the next release is delayed. More changes pile up. The next night is worse. The fear feeds itself.
+So the next release is delayed. More changes pile up. The next night is worse. The fear feeds itself. Some well-known companies
+once had to stop all new features for months, only to repair the way they release.
 
 ### The same company, working in small steps
 
@@ -165,6 +188,8 @@ four measurements. You can remember them as two questions.
 
 A team that improves only the first two is fast and careless. A team that watches only the last two may become afraid to
 move. You need both pairs. The research keeps finding that good teams do well on all of them together.
+The distance is large. The best teams are not a little faster than the weakest. They are many times faster, and they also
+break less.
 
 These four are the classic set. Newer reports add to them and group them in other ways. The two questions stay useful.
 
@@ -313,7 +338,8 @@ Five ideas appear again and again in this book. If you understand these, the too
 
 **1. Write it down as text.**
 Instructions in someone's head disappear when that person sleeps. Text in Git does not. We write down the app, the steps to
-build it, and the servers it runs on. Writing servers and networks as text is called **Infrastructure as Code** (Lesson
+build it, and the servers it runs on. Networks, databases, settings, tests, alarms and even the documentation can be text in
+Git too. Then all of them get a history, a review and an undo. Writing servers and networks as text is called **Infrastructure as Code** (Lesson
 0025).
 
 **2. Say what you want, not every step.**
@@ -346,20 +372,65 @@ An **environment** is one complete place to run the software. Most companies hav
 A theatre does not show a play for the first time in front of a paying audience. It rehearses. Environments are the
 rehearsals. Small companies may have only local and production, and that is a normal place to begin.
 
+### Where does the software run?
+
+In the lab of this lesson the web page runs on your own laptop. For real customers that is a bad place. A laptop is switched
+off at night. It runs many other programs, and each of them can have a security hole. Your colleagues cannot repair it. So
+customers get a **server**: a computer that is always on, does only this job, and is locked down.
+
+There are two ways to get servers:
+
+* **Your own servers** ("on premises"). You buy machines and look after the building, the power, the cooling and the repairs.
+* **The cloud.** You rent, and you pay for what you use.
+
+Why do most new projects choose the cloud? Imagine that you need ten servers on a normal day, and fifty on one sale day. If you buy, you must buy fifty, and forty of them sleep all year. If you rent, you take forty more for one day.
+
+A new server also comes in minutes and not in weeks. The provider repairs the hardware, and offers ready services such as databases. And do not think that your own cellar is automatically safer. A large provider can pay for more guards, checks and data centres than almost any other company.
+
+In the cloud you can rent at two levels. Think of dinner. You can order a finished meal, or you can rent a kitchen.
+
+* **PaaS** (platform as a service) is the finished meal. You hand over your code. The platform gives you servers, a web
+  address, encryption and logs. It works in minutes. But you cannot look inside, so a strange fault is hard to find. And you
+  can only do what the platform allows.
+* **IaaS** (infrastructure as a service) is the kitchen. You rent plain servers, disks and networks, and build the rest
+  yourself. You control everything, and you also have all the work.
+
+Not every seller offers the same. Some only rent simple servers, often at a good price. Some specialise in delivering
+pictures and files quickly all over the world. The largest offer hundreds of services.
+
+| Choose | When |
+| :--- | :--- |
+| **PaaS** | A new idea, a small company, a side project. Stay there as long as it fits |
+| **IaaS** | Very much traffic, many teams, strict rules, or a need to look inside |
+| **Your own servers** | You already have them and they work well. The load is the same every day. You move huge amounts of data. Or a law asks for it |
+| **A mix** ("hybrid") | You are moving step by step, or some programs fit better in one place |
+
+Customers never ask how you run your servers. So spend as little effort on this as your real needs allow.
+
+> **A common worry: "What if the provider raises the price, and we cannot leave?"** This is called **lock-in**. Some teams
+> therefore avoid every special service of their provider and build everything themselves. That costs months for sure, to
+> save some time in a move that may never come. Usually it is better to use the good services, and to choose a provider with
+> a fair history.
+
 ### 🔎 Going deeper (optional, skip on first read)
 
 **How companies usually grow into these tools.** Few teams begin with everything. A common path looks like this:
 
 1. One server. A person sets it up by hand.
 2. The database moves to its own server. Code goes into version control. Tests start to run automatically.
-3. Several servers share the traffic. Someone adds monitoring and backups.
+3. Several servers share the traffic. They move into a private network. Someone adds monitoring and backups.
 4. Extra copies of data are added, so pages load faster.
-5. Separate environments appear. Deploys become automatic.
+5. Separate environments appear. Deploys become automatic. Passwords and stored data are protected properly.
 6. The big program is split into services. Servers are described as code.
 7. The services need better ways to find each other, to trust each other, and to be observed.
+8. There is so much data that separate systems analyse it, and services send each other streams of events.
+9. The company works from several data centres, and a special team builds an internal platform for all developers.
 
 Most companies are happy somewhere in the first three steps for a long time. That is not a failure. It is good judgment.
-Copying the tools of a giant company, without having its problems, gives you its costs and none of its benefits.
+Copying the tools of a giant company, without having its problems, gives you its costs and none of its benefits. Think of medicine: take the smallest dose that helps.
+
+Real companies do not follow this list exactly. Steps mix and change places. So the best quality of a system is that it is
+easy to change.
 
 **Continuous delivery and continuous deployment.** Both are shortened to CD, which confuses people.
 
@@ -369,6 +440,32 @@ Copying the tools of a giant company, without having its problems, gives you its
 **Deploy and release are different.** You can deploy a new feature switched off. The code is on the server, but users
 cannot see it. Later you switch it on. The switch is called a **feature flag** or **feature toggle**. Lesson 0013 and
 Lesson 0033 come back to this.
+
+### 🔎 Going deeper (optional, skip on first read): where is all this going?
+
+Nobody knows the future. But some directions are visible.
+
+**Fewer things to look after.** First companies bought servers. Then they shared one server between several virtual machines. Then came containers. With **serverless**, you hand over a function, and the provider starts it when somebody calls. In each step you give up some control, and lose a whole group of worries.
+
+The direction seems to be: "Here is my program, please run it." We are not there yet. Even with serverless you still think about networks, databases and regions. And it is not a straight road. Some companies went back from the cloud to their own servers, and had good reasons.
+
+**A platform for the team.** In a larger company, developers rarely use Kubernetes or the cloud directly. They use an **internal developer platform**: a web page or a small tool that creates everything for a new program in some minutes. The repository, the pipeline, the environments, the database with backups, the dashboards. Safe settings are already chosen.
+
+Building this is called **platform engineering**. The difficult part is the balance. A platform with one fixed way does not fit everybody. A platform with a thousand options is as hard as the tools below it. A good answer is one easy standard way, with a door for special cases.
+
+**Help from AI.** Programs such as ChatGPT and Claude, called **language models**, can write code, explain an error and suggest a command. How much faster this makes a team is still debated, and studies disagree. For operations work, know the weak points:
+
+* It can invent things: an option that does not exist, or a source that nobody wrote. It sounds equally sure in both cases.
+* Almost the same question can bring a different answer tomorrow.
+* You often cannot see where an answer comes from: from an expert, or from a hobby project.
+
+So treat the answer like a merge request from a stranger. Read it, understand it, and test it in a safe place. That is one more reason to learn the basics in this book. These tools are strong in another job: reading. "What changed yesterday before the errors began?" "How is this cluster set up?" They can also notice patterns in logs. But look at the rules of your company first. Logs contain private data, and not every tool may see them.
+
+**Text that does more.** Some runbooks (written steps for a problem) can now run their own commands and show the result on the same page. And some tools read your program and work out which database and which network it needs.
+
+**Safe from the beginning.** Many tools are still open when you install them, and you must close them yourself. This is slowly changing. Lesson 0037 is about security.
+
+One thing will stay. Software is never finished. It is more like a garden than like a building: somebody has to look after it for as long as people use it.
 
 ---
 
@@ -382,7 +479,7 @@ Two decisions matter at the start. The first is about you.
 What is your main goal?
 |
 +-- "I am new. I want the full picture."
-|       --> Path A: read 0001 to 0035 in order.
+|       --> Path A: read 0001 to 0035 in order, then 0036-0040.
 |
 +-- "My job uses Kubernetes and I feel lost."
 |       --> Path B: 0001-0012, then 0018 and 0019, then 0013-0015.
@@ -394,7 +491,7 @@ What is your main goal?
 |       --> Path D: 0001-0003, 0013, 0025-0027.
 |
 +-- "I look after data, or systems that must not fail."
-        --> Path E: 0001-0004, 0023, 0028-0035.
+        --> Path E: 0001-0004, 0023, 0028-0036, 0039, 0040.
 ```
 
 **In words:** find the sentence that sounds most like you, and follow its arrow. If two fit, choose Path A. You can change
@@ -875,7 +972,7 @@ you something to worry about.
 All of these can be used for free on your own laptop for learning. A laptop with 8 GB of memory can do the exercises if you
 close other heavy programs. With 16 GB it is more comfortable.
 
-### How the 35 lessons fit together
+### How the 40 lessons fit together
 
 | Part | Lessons | What you gain |
 | :--- | :--- | :--- |
@@ -886,9 +983,13 @@ close other heavy programs. With 16 GB it is more comfortable.
 | **5. Infrastructure as code** | 0025 first steps, 0026 state and modules, 0027 teamwork | You can describe servers as text |
 | **6. Data** | 0028 how databases store data, 0029 copies and splits, 0030 transactions, 0031 batches and streams | You know what can go wrong with data, and what protects it |
 | **7. Reliability** | 0032 stability, 0033 deployment and capacity, 0034 SRE, 0035 incidents | You can design for bad days and handle them kindly |
+| **8. Going further** | 0036 very large systems, 0037 security, 0038 architecture and teams, 0039 the future of data systems, 0040 SRE teams and launches | You see the big picture: scale, safety, people and change |
 
 Parts 2 and 6 are the hardest. If one of those lessons feels too heavy, read only the easy parts and move on. You can
 return with fresh eyes.
+
+Lessons 0001 to 0035 are the **main road**. Part 8 is for later. Its lessons are long, so read them in small pieces and in any
+order. Two of them also fit earlier: 0037 after Lesson 0011, and 0039 directly after Lesson 0031.
 
 ---
 
@@ -1082,6 +1183,9 @@ If you need to look, look. Then try again tomorrow.
 * **Being confused is part of the work.** Mark the place, continue for one more section, then come back.
 * **After each lesson, explain one idea to someone**, or to a rubber duck on your desk. If you get stuck, you have found
   what to read again.
+* **The tools will change, the ideas stay.** Learn the reason behind a command. Then a new tool is only a new spelling.
+* **DevOps feels hard because it has many parts**, not because one part is too hard for you. After some time the parts begin to
+  connect.
 * **Return after a few days.** Do the Retrieval Practice of an old lesson before you begin a new one.
 
 ---
